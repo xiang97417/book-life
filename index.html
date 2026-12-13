@@ -162,7 +162,7 @@
         <div id="messages-body"></div>
       </div>
       <div class="panel">
-        <h3>👥 人物關係 <span class="panel-hint">人設可改</span></h3>
+        <h3>👥 人物關係 <button type="button" id="btn-add-npc-side" class="panel-edit-btn">➕ 新增人物</button></h3>
         <div id="npc-body"></div>
       </div>
       <div class="panel">
@@ -232,7 +232,7 @@
         <label class="span2">世界背景設定<textarea id="p-world-background" rows="3" maxlength="400" placeholder="時代、勢力格局、世界規則……"></textarea></label>
       </div>
 
-      <h3 class="persona-sec">👥 NPC 人設</h3>
+      <h3 class="persona-sec">👥 人物人設（可自己新增）</h3>
       <div class="form-grid">
         <label class="span2">選擇要改的人物
           <select id="p-npc-select"></select>
@@ -244,6 +244,12 @@
         <label>外貌特徵<input id="p-npc-appearance" type="text" maxlength="60"></label>
         <label>他的目標<input id="p-npc-goals" type="text" maxlength="60"></label>
         <label class="span2">他的秘密（打聽情報時會揭曉）<textarea id="p-npc-secret" rows="2" maxlength="200"></textarea></label>
+        <label>好感度（0–100）<input id="p-npc-trust" type="number" min="0" max="100" step="1"></label>
+        <label>所在場景<select id="p-npc-location"></select></label>
+      </div>
+      <div class="persona-actions">
+        <button type="button" id="p-npc-add" class="btn btn-gold">➕ 新增一位我的人物</button>
+        <button type="button" id="p-npc-delete" class="btn btn-ghost">🗑️ 刪除此自訂人物</button>
       </div>
       <div class="persona-actions">
         <button type="button" id="p-npc-reset" class="btn btn-ghost">↺ 這位 NPC 恢復原設定</button>
@@ -344,6 +350,9 @@
         <li>經營：「打理生意」「工作」「修煉」推進時間並改變數值</li>
         <li>送禮：「把玉佩送給林姑娘」提升好感</li>
         <li>改人設：右上角「✏️ 人設／背景」隨時改你的身份、性格、目標、錢、世界背景，以及每位 NPC 的名字、性格與跟你的關係，立刻生效；也可以在說話時問 NPC「我們是什麼關係？」「你覺得我是怎樣的人？」</li>
+        <li>自動場景：說「去海邊」「前往夜市」「去他家」「場景切換到醫院」，場景會自動建立並切過去（任何你說的地方都可以）</li>
+        <li>自動人物：說「遇到一個叫小明的人」「我朋友阿哲來了」「我的秘書來了」，新人物會自動加入人物關係與訊息</li>
+        <li>自己加人物：人物關係面板「➕ 新增人物」，填名字、身份、性格、關係、好感與所在場景，立刻加入；自訂人物可編輯、刪除</li>
       </ul>
       <h4>數值</h4>
       <p>金錢、聲望、健康、精力與每位 NPC 的好感都會隨你的選擇改變。精力耗盡就休息；每過一天，簽好的合約會帶來被動收入，市況也會波動。</p>

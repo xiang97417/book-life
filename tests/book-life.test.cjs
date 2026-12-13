@@ -1,4 +1,4 @@
-// 穿書人生 1.2.1 迴歸測試：訊息回覆/簽名/道具/設定錄入/切換書籍
+// 穿書人生 1.3.0 迴歸測試：訊息回覆/簽名/道具/設定錄入/切換書籍/自動場景/自動+手動人物
 global.localStorage = { _:{}, getItem(k){return this._[k]||null}, setItem(k,v){this._[k]=String(v)}, removeItem(k){delete this._[k]} };
 const assert = require("assert");
 const g = require("../app.js");
@@ -129,6 +129,62 @@ global.localStorage._={};
 const legacy=g.createGame({era:"modern",name:"舊玩家",money:12345}); delete legacy.bookId; legacy.version=3;
 global.localStorage.setItem("book-life-save-v1",JSON.stringify(legacy));
 ok(g.listLocalBooks().length===1&&g.loadGame().player.name==="舊玩家","舊單存檔自動遷移進書架");
-ok(g.loadGame().version===4&&g.loadGame().threads,"遷移後 v4 含訊息串");
+ok(g.loadGame().version===5&&g.loadGame().threads,"遷移後 v5 含訊息串");
+
+
+// 1.3.0：自動場景（說到哪切到哪，任意自訂地點）
+const s5=g.createGame({era:"modern",name:"云卿",assets:"一棟別墅",money:500000});
+g.processInput(s5,"我要去海邊","act");
+ok(g.locationDef(s5,s5.locationId).name==="海邊"&&s5.customLocations.some(l=>l.name==="海邊"),"說去海邊→自動建場景並切過去");
+ok(g.locationDef(s5,s5.locationId).desc.includes("海風"),"海邊場景有氛圍描述");
+g.processInput(s5,"前往夜市逛逛，遇到一個叫小明的朋友","act");
+ok(g.locationDef(s5,s5.locationId).name==="夜市","前往夜市→切換場景");
+const ming=g.allNpcs(s5).find(n=>n.name==="小明");
+ok(ming&&ming.relationship==="朋友"&&ming.location===s5.locationId&&s5.npcs[ming.id].met,"遇到叫小明的朋友→自動加人物且在場");
+ok(Array.isArray(s5.threads[ming.id]),"自動人物有訊息串");
+g.processInput(s5,"去他家吃飯","act");
+ok(g.locationDef(s5,s5.locationId).name==="他家","去他家→自訂場景");
+g.processInput(s5,"場景切換到醫院","act");
+ok(g.locationDef(s5,s5.locationId).name==="醫院","場景切換到醫院");
+g.processInput(s5,"我們去學校吧","say");
+ok(g.locationDef(s5,s5.locationId).name.includes("校園"),"台詞說去學校→切到校園（已有地點不重複建）");
+ok(!s5.customLocations.some(l=>l.name==="學校"),"已有地點不建立重複場景");
+const locCount=s5.customLocations.length;
+g.processInput(s5,"查看文件","act"); g.processInput(s5,"使用手機","act");
+ok(s5.customLocations.length===locCount,"查看文件/使用道具不誤建場景");
+// 自動人物：角色型與朋友型、去重
+g.processInput(s5,"我的秘書來了","act");
+ok(g.allNpcs(s5).some(n=>n.relationship==="秘書"&&n.custom),"我的秘書來了→自動生成秘書人物");
+g.processInput(s5,"我朋友阿哲走進來","act");
+const azhe=g.allNpcs(s5).filter(n=>n.name.includes("阿哲"));
+ok(azhe.length===1&&azhe[0].name==="阿哲","我朋友阿哲→只加一位阿哲不重複變體");
+g.processInput(s5,"遇到一個叫小明的人","act");
+ok(g.allNpcs(s5).filter(n=>n.name==="小明").length===1,"重複遇到小明不重複加");
+const mingTrust=s5.npcs[ming.id].trust;
+g.sendMessage(s5,ming.id,"小明，好久不見");
+ok(s5.threads[ming.id].some(m=>m.from==="npc")&&s5.npcs[ming.id].trust>=mingTrust,"自動人物可傳訊息並回覆");
+// 手動新增人物（UI 同一套 API）：全欄位、編輯、刪除
+const manual=g.addCustomNpc(s5,{name:"林小葵",role:"花店老闆",personality:"溫柔體貼",relationship:"鄰居",
+  appearance:"長髮及腰",goals:"開第二間分店",secret:"她暗戀你很久了",trust:72,location:s5.locationId});
+ok(manual.created&&manual.npc.role==="花店老闆"&&s5.npcs[manual.npc.id].trust===72&&s5.threads[manual.npc.id],"手動新增人物含身份/好感/訊息串");
+g.applyPersonaEdit(s5,{npcs:{[manual.npc.id]:{role:"花店老闆娘",trust:85,location:"cafe"}}});
+ok(g.npcDef(s5,manual.npc.id).role==="花店老闆娘"&&s5.npcs[manual.npc.id].trust===85&&g.npcDef(s5,manual.npc.id).location==="cafe","自訂人物可編輯身份/好感/場景");
+const viaEdit=g.createGame({era:"modern",name:"測試",money:10000});
+g.applyPersonaEdit(viaEdit,{addNpc:{name:"阿強",role:"我的保鑣",relationship:"保鑣",trust:80}});
+ok(g.allNpcs(viaEdit).some(n=>n.name==="阿強"&&n.relationship==="保鑣"),"人設編輯器新增人物路徑可用");
+ok(g.deleteCustomNpc(s5,manual.npc.id)&&!g.allNpcs(s5).some(n=>n.name==="林小葵")&&!s5.threads[manual.npc.id],"自訂人物可刪除（含訊息串）");
+ok(g.deleteCustomNpc(s5,"crush")===false&&g.allNpcs(s5).some(n=>n.id==="crush"),"原有人物不能刪除");
+// 持久化：自訂場景+人物隨存檔保存/載入（雲端存的是同一份 JSON）
+global.localStorage._={};
+g.saveGame(s5);
+const reloaded=g.loadGame(s5.bookId);
+ok(reloaded.customLocations.map(l=>l.name).includes("海邊")&&reloaded.customNpcs.some(n=>n.name==="小明"),"自訂場景與人物存檔後還在");
+ok(g.locationDef(reloaded,reloaded.locationId).name===g.locationDef(s5,s5.locationId).name,"重載後目前場景正確");
+const cloudRoundTrip=g.migrateState(JSON.parse(JSON.stringify(s5)));
+ok(cloudRoundTrip.customNpcs.some(n=>n.name==="阿哲")&&cloudRoundTrip.threads[ming.id],"雲端 JSON 往返保留自訂人物與訊息");
+// UI 靜態檢查：手動新增入口存在
+ok(appSource.includes("fillNewNpcEditor")&&appSource.includes("btn-add-npc-side"),"手動新增人物 UI 入口存在");
+const indexSource=fs.readFileSync(require("path").join(__dirname,"../index.html"),"utf8");
+ok(indexSource.includes('id="p-npc-add"')&&indexSource.includes('id="p-npc-trust"')&&indexSource.includes('id="p-npc-location"')&&indexSource.includes('id="p-npc-delete"'),"人設編輯器含新增/好感/場景/刪除欄位");
 
 console.log(`\nALL ${n} TESTS PASS`);
