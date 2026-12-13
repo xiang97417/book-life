@@ -516,6 +516,39 @@ function documentKind(doc) {
   if (doc && doc.type === "書信") return "letter";
   return "file";
 }
+function documentStatusLabel(doc) {
+  const kind = documentKind(doc);
+  if (!doc) return "";
+  if (doc.status === "pending") return kind === "letter" ? "待回覆" : kind === "file" ? "待閱讀" : "待處理";
+  if (doc.status === "signed") return "已簽署";
+  if (doc.status === "rejected") return "已拒絕";
+  if (doc.status === "replied") return "已回覆";
+  if (doc.status === "read") return "已讀";
+  return doc.status || "";
+}
+function hasValidSignature(signature) {
+  return typeof signature === "string" && signature.startsWith("data:image/") && signature.length > 100 && signature.length < 400000;
+}
+/* 文件彈窗的純狀態判斷（UI 與測試共用）：
+   未簽合約一定顯示簽名板；舊存檔已簽署但沒有簽名圖時顯示補簽板；
+   已有簽名或書信不顯示簽名板。確認按鈕一開始不可用，畫完才啟用。 */
+function documentModalState(doc) {
+  const kind = documentKind(doc);
+  const isContract = kind === "contract";
+  const hasSignature = hasValidSignature(doc && doc.signature);
+  const signatureMode = !isContract ? null
+    : doc.status === "pending" ? "sign"
+    : doc.status === "signed" && !hasSignature ? "supplement"
+    : null;
+  return {
+    kind, isContract, hasSignature, signatureMode,
+    showSignaturePad: !!signatureMode,
+    showReplyBox: !!(doc && doc.npcId),
+    canConfirmSignInitially: false,
+    confirmLabel: signatureMode === "supplement" ? "確認補簽" : "確認簽署生效",
+    statusLabel: documentStatusLabel(doc),
+  };
+}
 function normalizeWorldState(state) {
   state.facts = parseWorldFacts(state);
   const facts = state.facts;
@@ -991,18 +1024,20 @@ if (!isContractDocument(doc)) {
   pushLog(state, "system", null, `📱 《${doc.title}》是${doc.type}，不用簽署。點開它就能在下方用手機回覆${doc.from}。`);
   return;
 }
-if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
+if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return false;}
+if (!hasValidSignature(signature)) {
+  pushLog(state, "system", null, `✍️ 《${doc.title}》還不能生效：請點開文件，在親筆簽名板上用手指簽名，再按「確認簽署生效」。`);
+  return false;
+}
 if (doc.deal === "expense" && state.player.money < doc.amount) {
 pushLog(state, "system", null, `⚠️ 你的金錢不足（需要 ${fmt(doc.amount)} ${era.currency}，你只有 ${fmt(state.player.money)}），無法簽署。先談判壓價，或去賺錢吧。`);
-return;
+return false;
 }
 doc.status = "signed";
 doc.signedDay = state.day;
 doc.signedPeriod = PERIODS[state.period];
-if (signature && typeof signature === "string" && signature.startsWith("data:image/") && signature.length < 400000) {
-  doc.signature = signature;
-  doc.signer = state.player.name;
-}
+doc.signature = signature;
+doc.signer = state.player.name;
 state.negotiation = null;
 const npc = npcDef(state, doc.npcId);
 if (doc.deal === "income") {
@@ -1032,6 +1067,21 @@ pushLog(state, "npc", npc.name, pick(state, [
 ]), { role: npc.role, avatar: npc.avatar});
 }
 checkQuests(state);
+return true;
+}
+/* 舊版可能已把合約結算成 signed 卻沒有簽名圖：只補上親簽，不重複入帳/扣款/好感 */
+function addSignatureToDocument(state, doc, signature) {
+  if (!isContractDocument(doc) || doc.status !== "signed" || hasValidSignature(doc.signature)) return false;
+  if (!hasValidSignature(signature)) {
+    pushLog(state, "system", null, "✍️ 請先在簽名板上親手簽名，再按「確認補簽」。");
+    return false;
+  }
+  doc.signature = signature;
+  doc.signer = state.player.name;
+  if (!doc.signedDay) doc.signedDay = state.day;
+  if (!doc.signedPeriod) doc.signedPeriod = PERIODS[state.period];
+  pushLog(state, "system", null, `✍️ 已補上親筆簽名：《${doc.title}》簽署紀錄完整，合約維持已生效，不重複結算。`);
+  return true;
 }
 
 function rejectDocument(state, doc) {
@@ -2178,44 +2228,77 @@ if (typeof document !== "undefined") {
   }
 
   /* ── 文件紙面 ── */
-  function setupSignaturePad() {
+  function setupSignaturePad(onChange) {
     signatureData = null; signatureDrawn = false;
     const pad = $("signature-pad");
     if (!pad) return;
     const ctx = pad.getContext("2d");
-    ctx.lineWidth = 3.2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#2b2118";
-    let drawing = false, last = null;
+    if (!ctx) return;
+    ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#241a10";
+    let drawing = false, last = null, activePointerId = null;
     const pos = e => {
       const r = pad.getBoundingClientRect();
-      return { x: (e.clientX - r.left) * pad.width / r.width, y: (e.clientY - r.top) * pad.height / r.height };
+      const clientX = e.clientX != null ? e.clientX : (e.touches && e.touches[0] && e.touches[0].clientX);
+      const clientY = e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
+      return {
+        x: Math.max(0, Math.min(pad.width, (clientX - r.left) * pad.width / Math.max(1, r.width))),
+        y: Math.max(0, Math.min(pad.height, (clientY - r.top) * pad.height / Math.max(1, r.height))),
+      };
     };
-    pad.addEventListener("pointerdown", e => { drawing = true; last = pos(e); pad.setPointerCapture(e.pointerId); e.preventDefault(); });
-    pad.addEventListener("pointermove", e => {
+    const update = () => {
+      signatureData = signatureDrawn ? pad.toDataURL("image/png") : null;
+      const hint = $("signature-hint");
+      if (hint) hint.textContent = signatureDrawn ? "✓ 已簽名，按下方確認按鈕生效" : "尚未簽名：在白框裡用手指簽名";
+      pad.classList.toggle("has-signature", signatureDrawn);
+      const placeholder = pad.parentElement && pad.parentElement.querySelector(".signature-placeholder");
+      if (placeholder) placeholder.style.opacity = signatureDrawn ? "0" : "1";
+      if (onChange) onChange(signatureDrawn, signatureData);
+    };
+    const begin = e => {
+      if (drawing) return;
+      drawing = true;
+      activePointerId = e.pointerId != null ? e.pointerId : "touch";
+      last = pos(e);
+      try { if (e.pointerId != null && pad.setPointerCapture) pad.setPointerCapture(e.pointerId); } catch (err) {}
+      // 點一下也留下筆跡，避免短簽名被誤判沒簽
+      ctx.beginPath(); ctx.arc(last.x, last.y, 2.2, 0, Math.PI * 2); ctx.fillStyle = "#241a10"; ctx.fill();
+      signatureDrawn = true;
+      update();
+      if (e.preventDefault) e.preventDefault();
+    };
+    const move = e => {
       if (!drawing) return;
+      if (e.pointerId != null && activePointerId !== "touch" && e.pointerId !== activePointerId) return;
       const pt = pos(e);
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
       last = pt; signatureDrawn = true;
-      const hint = $("signature-hint"); if (hint) hint.textContent = "✓ 已簽名，按下方「簽署」生效";
-      e.preventDefault();
-    });
-    const finish = () => { if (drawing && signatureDrawn) signatureData = pad.toDataURL("image/png"); drawing = false; };
+      update();
+      if (e.preventDefault) e.preventDefault();
+    };
+    const finish = e => {
+      if (!drawing) return;
+      if (e && e.pointerId != null && activePointerId !== "touch" && e.pointerId !== activePointerId) return;
+      drawing = false; activePointerId = null; last = null;
+      update();
+      if (e && e.preventDefault) e.preventDefault();
+    };
+    // Pointer Events 為主，Touch Events 保底（部分 Android WebView）
+    pad.addEventListener("pointerdown", begin);
+    pad.addEventListener("pointermove", move);
     pad.addEventListener("pointerup", finish);
     pad.addEventListener("pointercancel", finish);
+    pad.addEventListener("lostpointercapture", finish);
+    pad.addEventListener("touchstart", begin, { passive: false });
+    pad.addEventListener("touchmove", move, { passive: false });
+    pad.addEventListener("touchend", finish, { passive: false });
+    pad.addEventListener("touchcancel", finish, { passive: false });
     const clear = $("signature-clear");
     if (clear) clear.addEventListener("click", () => {
       ctx.clearRect(0, 0, pad.width, pad.height);
-      signatureData = null; signatureDrawn = false;
-      const hint = $("signature-hint"); if (hint) hint.textContent = "尚未簽名";
+      signatureDrawn = false;
+      update();
     });
-  }
-  function documentStatusLabel(doc) {
-    const kind = documentKind(doc);
-    if (doc.status === "pending") return kind === "letter" ? "待回覆" : kind === "file" ? "待閱讀" : "待處理";
-    if (doc.status === "signed") return "已簽署";
-    if (doc.status === "rejected") return "已拒絕";
-    if (doc.status === "replied") return "已回覆";
-    if (doc.status === "read") return "已讀";
-    return doc.status || "";
+    update();
   }
   function openDocument(docId, keepOpen) {
     migrateState(state);
@@ -2223,8 +2306,9 @@ if (typeof document !== "undefined") {
     if (!doc) return;
     openDocId = docId;
     const era = eraOf(state);
-    const kind = documentKind(doc);
-    const isContract = kind === "contract";
+    const modalState = documentModalState(doc);
+    const kind = modalState.kind;
+    const isContract = modalState.isContract;
     const statusText = documentStatusLabel(doc) + (isContract && doc.status === "signed" ? "生效" : "");
     const termsTitle = isContract ? "📋 條款明細" : kind === "letter" ? "💌 訊息重點" : "📌 文件重點";
     const partyHtml = isContract
@@ -2266,17 +2350,22 @@ if (typeof document !== "undefined") {
         </div>
         <div class="doc-seal ${doc.status === "signed" || doc.status === "replied" ? "signed" : ""}">${sealText}</div>
       </div>
-      ${replyHistory}
-      ${replyBox}
-      ${isContract && doc.status === "pending" ? `<div class="signature-box">
-        <h4>✍️ 親筆簽名</h4>
-        <p>用手指或滑鼠在下方簽下你的名字，簽名會印在合約上，簽署才算生效。</p>
-        <canvas id="signature-pad" width="640" height="200"></canvas>
+      ${modalState.showSignaturePad ? `<div class="signature-box" id="signature-box">
+        <h4>✍️ ${modalState.signatureMode === "supplement" ? "補上親筆簽名" : "親筆簽名（必填）"}</h4>
+        <p>${modalState.signatureMode === "supplement"
+          ? "這份合約已生效，但還沒有你的親筆簽名圖。請在下方白框簽名補齊，不會重複扣款或入帳。"
+          : "請直接用手指在下方白框簽下你的名字。沒簽名不能確認，簽完按最下方「確認簽署生效」。"}</p>
+        <div class="signature-pad-wrap">
+          <canvas id="signature-pad" width="640" height="220" aria-label="親筆簽名板"></canvas>
+          <span class="signature-placeholder">在這裡簽名</span>
+        </div>
         <div class="signature-actions">
           <button type="button" class="btn btn-small" id="signature-clear">清除重簽</button>
-          <span id="signature-hint" class="persona-note" style="margin:0">尚未簽名</span>
+          <span id="signature-hint" class="persona-note" style="margin:0">尚未簽名：在白框裡用手指簽名</span>
         </div>
-      </div>` : ""}`;
+      </div>` : ""}
+      ${replyHistory}
+      ${replyBox}`;
     const replySend = $("doc-reply-send");
     if (replySend) {
       const sendDocReply = () => {
@@ -2299,13 +2388,21 @@ if (typeof document !== "undefined") {
       });
     }
     const actions = $("doc-actions");
-    if (isContract && doc.status === "pending") {
+    if (modalState.showSignaturePad) {
+      const supplement = modalState.signatureMode === "supplement";
       actions.innerHTML = `
-        <button type="button" class="btn btn-sign" id="doc-sign">✍️ 簽署${doc.deal !== "none" ? "（" + fmt(doc.amount) + " " + era.currency + "）" : ""}</button>
-        ${doc.deal !== "none" ? `<button type="button" class="btn btn-gold" id="doc-negotiate">🤝 談判議價</button>` : ""}
-        <button type="button" class="btn btn-reject" id="doc-reject">🚫 拒絕</button>
+        <button type="button" class="btn btn-sign" id="doc-sign" disabled>✍️ 先在上方簽名</button>
+        ${!supplement && doc.deal !== "none" ? `<button type="button" class="btn btn-gold" id="doc-negotiate">🤝 談判議價</button>` : ""}
+        ${!supplement ? `<button type="button" class="btn btn-reject" id="doc-reject">🚫 拒絕</button>` : ""}
         <button type="button" class="btn" data-close-doc>關閉</button>`;
-      setupSignaturePad();
+      setupSignaturePad(drawn => {
+        const btn = $("doc-sign");
+        if (!btn) return;
+        btn.disabled = !drawn;
+        btn.textContent = drawn
+          ? `✍️ ${modalState.confirmLabel}${!supplement && doc.deal !== "none" ? "（" + fmt(doc.amount) + " " + era.currency + "）" : ""}`
+          : "✍️ 先在上方簽名";
+      });
       $("doc-sign").addEventListener("click", () => {
         if (!signatureDrawn || !signatureData) {
           toast("✍️ 請先在簽名板親手簽名，合約才生效");
@@ -2313,11 +2410,19 @@ if (typeof document !== "undefined") {
           if (pad) pad.scrollIntoView({ behavior: "smooth", block: "center" });
           return;
         }
+        if (modalState.signatureMode === "supplement") {
+          const ok = addSignatureToDocument(state, doc, signatureData);
+          if (!ok) { toast("✍️ 補簽失敗，請重新簽名"); return; }
+          renderAll(true); saveGame(state); openDocument(doc.id, true);
+          toast("✍️ 已補上親筆簽名");
+          return;
+        }
         pushLog(state, "player-act", state.player.name, `親手簽署《${doc.title}》`);
-        signDocument(state, doc, signatureData);
+        const signed = signDocument(state, doc, signatureData);
+        if (!signed) { toast("⚠️ 無法簽署，請查看劇情提示"); return; }
         advanceTime(state, 1);
         closeDocument(); afterAction();
-        toast(doc.status === "signed" ? "✍️ 合約已簽署生效" : "⚠️ 無法簽署，請查看劇情提示");
+        toast("✍️ 合約已簽署生效");
       });
       const negBtn = $("doc-negotiate");
       if (negBtn) negBtn.addEventListener("click", () => {
@@ -2328,7 +2433,8 @@ if (typeof document !== "undefined") {
         $("player-input").focus();
         toast("🤝 談判開始：用說話模式出價");
       });
-      $("doc-reject").addEventListener("click", () => {
+      const rejectBtn = $("doc-reject");
+      if (rejectBtn) rejectBtn.addEventListener("click", () => {
         pushLog(state, "player-act", state.player.name, `拒絕《${doc.title}》`);
         rejectDocument(state, doc);
         advanceTime(state, 1);
@@ -2752,5 +2858,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId };
 }

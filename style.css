@@ -376,3 +376,18 @@ input,textarea,select{font-family:inherit}
   .doc-sign-row{gap:14px}
 }
 .doc-reply-bubble.npc{background:#fffdf4;border-color:var(--line);border-radius:14px 14px 14px 4px;margin-left:0;margin-right:auto}
+
+/* 1.2.1 簽名板可見性與 WebView 觸控 */
+.signature-box{border:2px solid var(--gold);box-shadow:0 8px 24px rgba(122,85,20,.16)}
+.signature-pad-wrap{position:relative}
+#signature-pad{display:block;width:100%;height:180px;min-height:180px;background:#fffef9;border:2px solid #b98a2f;border-radius:10px;touch-action:none!important;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.signature-placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#b7a27c;font-size:22px;letter-spacing:6px;pointer-events:none;transition:opacity .15s}
+.signature-actions .btn{min-height:44px;padding:9px 16px}
+.doc-actions{position:sticky;bottom:-30px;z-index:5;background:linear-gradient(rgba(251,243,221,.92),#f1e2bd);padding:14px 0 30px;margin-top:18px}
+.doc-actions .btn{min-height:52px}
+.doc-actions .btn:disabled{opacity:.48;filter:grayscale(.35);cursor:not-allowed}
+@media (max-width:560px){
+  #signature-pad{height:190px;min-height:190px}
+  .doc-actions{bottom:-26px;padding-bottom:26px}
+  .doc-actions .btn{flex-basis:calc(50% - 5px)}
+}

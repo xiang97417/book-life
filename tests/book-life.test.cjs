@@ -70,9 +70,31 @@ ok(free&&s.threads.partner.length>=2,"可自由傳訊息給任意 NPC");
 // 2) 合約簽名
 let doc=g.pendingDocs(s).find(d=>d.deal!=="none");
 const moneyBefore=s.player.money;
-g.signDocument(s,doc,"data:image/png;base64,iVBORw0KGgo=");
+g.signDocument(s,doc,"data:image/png;base64,"+"iVBORw0KGgo".repeat(20));
 ok(doc.status==="signed"&&doc.signature.startsWith("data:image/")&&doc.signer==="云卿"&&doc.signedDay>=1,"簽名印在合約上（含簽署人/日期）");
 ok(s.player.money!==moneyBefore,"簽約金額生效");
+
+// 簽名板彈窗狀態：未簽必顯示、沒簽不能生效、舊已簽無圖可補簽、書信無簽名板
+const sigState=g.createGame({era:"modern",name:"簽名測試",money:500000});
+const unsigned=g.pendingDocs(sigState).find(d=>d.deal!=="none");
+const unsignedModal=g.documentModalState(unsigned);
+ok(unsignedModal.showSignaturePad&&unsignedModal.signatureMode==="sign"&&!unsignedModal.canConfirmSignInitially,"未簽合約顯示簽名板且確認鈕初始停用");
+const moneyUnsigned=sigState.player.money;
+ok(g.signDocument(sigState,unsigned,null)===false&&unsigned.status==="pending"&&sigState.player.money===moneyUnsigned,"沒親簽不能把合約變已簽署");
+ok(g.signDocument(sigState,unsigned,"data:image/png;base64,"+"A".repeat(160))===true&&unsigned.status==="signed","親簽後合約才生效");
+ok(!g.documentModalState(unsigned).showSignaturePad,"已有簽名圖的合約不重複顯示簽名板");
+const legacySigned=g.pendingDocs(sigState).find(d=>d.deal!=="none")||unsigned;
+legacySigned.status="signed"; delete legacySigned.signature;
+const supplementModal=g.documentModalState(legacySigned);
+ok(supplementModal.showSignaturePad&&supplementModal.signatureMode==="supplement"&&supplementModal.confirmLabel==="確認補簽","舊已簽署無簽名圖顯示補簽板");
+const moneySupplement=sigState.player.money, dealsSupplement=sigState.player.dealsSigned;
+ok(g.addSignatureToDocument(sigState,legacySigned,"data:image/png;base64,"+"B".repeat(160))&&sigState.player.money===moneySupplement&&sigState.player.dealsSigned===dealsSupplement,"補簽不重複結算金額或合約數");
+const letterDoc=sigState.documents.find(d=>d.type==="書信");
+ok(!g.documentModalState(letterDoc).showSignaturePad&&g.documentModalState(letterDoc).showReplyBox,"書信不顯示簽名板但可手機回覆");
+const fs=require("fs"), appSource=fs.readFileSync(require("path").join(__dirname,"../app.js"),"utf8"), cssSource=fs.readFileSync(require("path").join(__dirname,"../style.css"),"utf8");
+ok(appSource.indexOf('id="signature-box"')<appSource.indexOf('${replyHistory}'),"簽名板排在回覆區之前，不會被推到看不到");
+ok(appSource.includes('addEventListener("touchstart"')&&appSource.includes('addEventListener("pointerdown"')&&cssSource.includes("touch-action:none!important"),"簽名板支援 Pointer 與 Touch 觸控繪圖");
+ok(appSource.includes('id="doc-sign" disabled')&&appSource.includes('先在上方簽名'),"確認簽署按鈕未簽名前停用並提示");
 
 // 3) 道具強化
 g.createGame; const s3=g.createGame({era:"modern",name:"測試",money:50000});
