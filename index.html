@@ -45,23 +45,23 @@
         <h2 class="setup-h">二、設定你的身份</h2>
         <div class="form-grid">
           <label>你的名字
-            <input id="f-name" type="text" maxlength="12" placeholder="例如：蘇云卿" required>
+            <input id="f-name" type="text" maxlength="500" placeholder="例如：蘇云卿" required>
           </label>
           <label>年齡
             <input id="f-age" type="number" min="10" max="90" value="25" required>
           </label>
           <label class="span2">身份背景（自己寫，或點下方範例）
-            <input id="f-background" type="text" maxlength="40" placeholder="例如：被退婚的侯府嫡女／剛接手家族企業的繼承人">
+            <input id="f-background" type="text" maxlength="500" placeholder="例如：被退婚的侯府嫡女／剛接手家族企業的繼承人">
           </label>
           <div id="bg-presets" class="bg-presets span2"></div>
           <label>你的勢力／公司／產業名稱
-            <input id="f-org" type="text" maxlength="20" placeholder="例如：星月商行">
+            <input id="f-org" type="text" maxlength="500" placeholder="例如：星月商行">
           </label>
           <label>起始金錢（<span id="f-currency">兩銀子</span>）
             <input id="f-money" type="number" min="0" max="99999999" step="100" value="5000">
           </label>
           <label class="span2">其他資產（會真的錄入世界：寫別墅就住別墅、沒有房東）
-            <input id="f-assets" type="text" maxlength="80" placeholder="例如：一棟別墅、一輛跑車、一間公司">
+            <input id="f-assets" type="text" maxlength="500" placeholder="例如：一棟別墅、一輛跑車、一間公司">
           </label>
           <label>你的住所（決定你住哪、有沒有房東）
             <select id="f-housing">
@@ -76,29 +76,29 @@
             </select>
           </label>
           <label>住所補充（選填）
-            <input id="f-housing-text" type="text" maxlength="60" placeholder="例如：海邊別墅，有管家和泳池">
+            <input id="f-housing-text" type="text" maxlength="500" placeholder="例如：海邊別墅，有管家和泳池">
           </label>
           <label>性格特質
-            <input id="f-personality" type="text" maxlength="60" placeholder="例如：冷靜、記仇、護短，嘴硬心軟">
+            <input id="f-personality" type="text" maxlength="500" placeholder="例如：冷靜、記仇、護短，嘴硬心軟">
           </label>
           <label>外貌特徵
-            <input id="f-appearance" type="text" maxlength="60" placeholder="例如：眉眼凌厲，常穿深色衣裳">
+            <input id="f-appearance" type="text" maxlength="500" placeholder="例如：眉眼凌厲，常穿深色衣裳">
           </label>
           <label class="span2">你的目標／野心
-            <input id="f-goals" type="text" maxlength="80" placeholder="例如：奪回家族產業，讓害我的人付出代價">
+            <input id="f-goals" type="text" maxlength="500" placeholder="例如：奪回家族產業，讓害我的人付出代價">
           </label>
           <label class="span2">背景故事（原主經歷、恩怨、秘密……）
-            <textarea id="f-backstory" rows="3" maxlength="400" placeholder="例如：三年前被最信任的人背叛，失去一切。如今重生歸來，發誓要查清真相。"></textarea>
+            <textarea id="f-backstory" rows="3" maxlength="2000" placeholder="例如：三年前被最信任的人背叛，失去一切。如今重生歸來，發誓要查清真相。"></textarea>
           </label>
         </div>
 
         <h2 class="setup-h">三、設定世界背景（選填，之後隨時可改）</h2>
         <div class="form-grid">
           <label class="span2">這本書／世界的名字
-            <input id="f-world-name" type="text" maxlength="30" placeholder="例如：《侯門風雲》／我自創的世界">
+            <input id="f-world-name" type="text" maxlength="500" placeholder="例如：《侯門風雲》／我自創的世界">
           </label>
           <label class="span2">世界背景設定
-            <textarea id="f-world-background" rows="3" maxlength="400" placeholder="例如：大靖王朝末年，朝堂兩派相爭，江湖與廟堂暗通款曲；女子亦可經商入仕。"></textarea>
+            <textarea id="f-world-background" rows="3" maxlength="2000" placeholder="例如：大靖王朝末年，朝堂兩派相爭，江湖與廟堂暗通款曲；女子亦可經商入仕。"></textarea>
           </label>
         </div>
         <p class="setup-note">💡 進遊戲後，「更多 → 人設／背景」隨時可以改：你的身份、性格、錢、世界背景，連 NPC 的名字、性格、跟你的關係都能改，立刻生效。</p>
@@ -130,9 +130,14 @@
           <div id="scene-location" class="scene-location"></div>
           <div id="scene-time" class="scene-time"></div>
         </div>
-        <div id="scene-npcs" class="scene-npcs"></div>
+        
       </div>
       <div id="story-log" class="story-log" aria-live="polite"></div>
+      <div id="scene-confirm" class="scene-confirm hidden">
+        <span id="scene-confirm-text"></span>
+        <button type="button" id="scene-confirm-yes" class="btn btn-gold">✅ 確認前往</button>
+        <button type="button" id="scene-confirm-no" class="btn">取消，留在這裡</button>
+      </div>
 
       <div id="quick-chips" class="quick-chips"></div>
 
@@ -222,16 +227,16 @@
     <form id="persona-form">
       <h3 class="persona-sec">🪪 我的身份</h3>
       <div class="form-grid">
-        <label>名字<input id="p-name" type="text" maxlength="12"></label>
+        <label>名字<input id="p-name" type="text" maxlength="500"></label>
         <label>年齡<input id="p-age" type="number" min="10" max="90"></label>
-        <label class="span2">身份背景<input id="p-background" type="text" maxlength="60" placeholder="例如：被退婚的侯府嫡女"></label>
-        <label>性格特質<input id="p-personality" type="text" maxlength="60" placeholder="例如：冷靜、記仇、護短"></label>
-        <label>外貌特徵<input id="p-appearance" type="text" maxlength="60" placeholder="例如：眉眼凌厲"></label>
-        <label class="span2">目標／野心<input id="p-goals" type="text" maxlength="80" placeholder="例如：奪回家族產業"></label>
-        <label class="span2">背景故事<textarea id="p-backstory" rows="3" maxlength="400" placeholder="原主經歷、恩怨、秘密……"></textarea></label>
-        <label>勢力／公司／產業<input id="p-org" type="text" maxlength="20"></label>
+        <label class="span2">身份背景<input id="p-background" type="text" maxlength="500" placeholder="例如：被退婚的侯府嫡女"></label>
+        <label>性格特質<input id="p-personality" type="text" maxlength="500" placeholder="例如：冷靜、記仇、護短"></label>
+        <label>外貌特徵<input id="p-appearance" type="text" maxlength="500" placeholder="例如：眉眼凌厲"></label>
+        <label class="span2">目標／野心<input id="p-goals" type="text" maxlength="500" placeholder="例如：奪回家族產業"></label>
+        <label class="span2">背景故事<textarea id="p-backstory" rows="3" maxlength="2000" placeholder="原主經歷、恩怨、秘密……"></textarea></label>
+        <label>勢力／公司／產業<input id="p-org" type="text" maxlength="500"></label>
         <label>目前金錢（<span id="p-currency"></span>）<input id="p-money" type="number" min="0" max="99999999" step="1"></label>
-        <label class="span2">其他資產<input id="p-assets" type="text" maxlength="80" placeholder="例如：一棟別墅、一輛跑車（會錄入世界）"></label>
+        <label class="span2">其他資產<input id="p-assets" type="text" maxlength="500" placeholder="例如：一棟別墅、一輛跑車（會錄入世界）"></label>
         <label>你的住所
           <select id="p-housing">
             <option value="">依背景／資產自動判斷</option>
@@ -244,13 +249,13 @@
             <option value="sect">⛰️ 門派住所／山莊</option>
           </select>
         </label>
-        <label>住所補充<input id="p-housing-text" type="text" maxlength="60" placeholder="例如：海邊別墅，有管家"></label>
+        <label>住所補充<input id="p-housing-text" type="text" maxlength="500" placeholder="例如：海邊別墅，有管家"></label>
       </div>
 
       <h3 class="persona-sec">🌍 世界背景</h3>
       <div class="form-grid">
-        <label class="span2">這本書／世界的名字<input id="p-world-name" type="text" maxlength="30"></label>
-        <label class="span2">世界背景設定<textarea id="p-world-background" rows="3" maxlength="400" placeholder="時代、勢力格局、世界規則……"></textarea></label>
+        <label class="span2">這本書／世界的名字<input id="p-world-name" type="text" maxlength="500"></label>
+        <label class="span2">世界背景設定<textarea id="p-world-background" rows="3" maxlength="2000" placeholder="時代、勢力格局、世界規則……"></textarea></label>
       </div>
 
       <h3 class="persona-sec">👥 人物人設（可自己新增）</h3>
@@ -258,15 +263,16 @@
         <label class="span2">選擇要改的人物
           <select id="p-npc-select"></select>
         </label>
-        <label>名字<input id="p-npc-name" type="text" maxlength="12"></label>
-        <label>身份／職業<input id="p-npc-role" type="text" maxlength="40" placeholder="例如：京城最大綢緞莊東家"></label>
-        <label>性格<input id="p-npc-personality" type="text" maxlength="40" placeholder="例如：溫柔、傲嬌、陰險"></label>
-        <label>與我的關係<input id="p-npc-relationship" type="text" maxlength="40" placeholder="例如：青梅竹馬／死對頭／未婚妻"></label>
-        <label>外貌特徵<input id="p-npc-appearance" type="text" maxlength="60"></label>
-        <label>他的目標<input id="p-npc-goals" type="text" maxlength="60"></label>
-        <label class="span2">他的秘密（打聽情報時會揭曉）<textarea id="p-npc-secret" rows="2" maxlength="200"></textarea></label>
+        <label>名字<input id="p-npc-name" type="text" maxlength="500"></label>
+        <label>身份／職業<input id="p-npc-role" type="text" maxlength="500" placeholder="例如：京城最大綢緞莊東家"></label>
+        <label>性格<input id="p-npc-personality" type="text" maxlength="500" placeholder="例如：溫柔、傲嬌、陰險"></label>
+        <label>與我的關係<input id="p-npc-relationship" type="text" maxlength="500" placeholder="例如：青梅竹馬／死對頭／未婚妻"></label>
+        <label>外貌特徵<input id="p-npc-appearance" type="text" maxlength="500"></label>
+        <label>他的目標<input id="p-npc-goals" type="text" maxlength="500"></label>
+        <label class="span2">他的秘密（打聽情報時會揭曉）<textarea id="p-npc-secret" rows="2" maxlength="2000"></textarea></label>
         <label>好感度（0–100）<input id="p-npc-trust" type="number" min="0" max="100" step="1"></label>
         <label>所在場景<select id="p-npc-location"></select></label>
+        <label class="span2"><input id="p-npc-can-speak" type="checkbox" checked> 🗣️ 這位角色能說話（取消勾選＝不能說話，只會用動作／表情／寫字回應，訊息也不會傳文字）</label>
       </div>
       <div class="persona-actions">
         <button type="button" id="p-npc-add" class="btn btn-gold">➕ 新增一位我的人物</button>
@@ -312,7 +318,7 @@
     <div id="chat-log" class="chat-log"></div>
     <div id="chat-quote" class="chat-quote hidden"></div>
     <div class="chat-composer">
-      <textarea id="chat-input" rows="2" maxlength="500" placeholder="自己打訊息傳給對方……"></textarea>
+      <textarea id="chat-input" rows="2" maxlength="2000" placeholder="自己打訊息傳給對方……"></textarea>
       <button type="button" id="chat-send" class="btn btn-gold">傳送</button>
     </div>
     <p class="persona-note">點對方訊息旁的「↩ 回覆」可以引用回覆；對方會已讀、打字中，然後回你，關係與劇情都會受影響。</p>
@@ -328,12 +334,13 @@
     <h2 class="persona-h">👤 帳號與雲端存檔</h2>
     <p class="persona-sub">登入後進度自動同步雲端：換手機、刪掉重裝、更新 App，登入同一帳號就接著玩。訪客模式也能玩，進度存在本機。</p>
     <p id="account-status" class="account-status"></p>
+    <p id="account-msg" class="account-status" aria-live="polite"></p>
     <form id="account-form" onsubmit="return false">
       <div class="form-grid">
-        <label class="span2">帳號（2–20 字，中文也可以）
-          <input id="acc-username" type="text" maxlength="20" autocomplete="username" placeholder="例如：云卿">
+        <label class="span2">帳號（2–30 字，中文也可以）
+          <input id="acc-username" type="text" maxlength="30" autocomplete="username" placeholder="例如：云卿">
         </label>
-        <label class="span2">密碼（至少 6 個字）
+        <label class="span2">密碼（至少 4 個字）
           <input id="acc-password" type="password" autocomplete="current-password" placeholder="請記住你的密碼">
         </label>
       </div>
@@ -375,8 +382,10 @@
         <li>經營：「打理生意」「工作」「修煉」推進時間並改變數值</li>
         <li>送禮：「把玉佩送給林姑娘」提升好感</li>
         <li>改人設：「更多 → 人設／背景」隨時改你的身份、性格、目標、錢、世界背景，以及每位 NPC 的名字、性格與跟你的關係，立刻生效；也可以在說話時問 NPC「我們是什麼關係？」「你覺得我是怎樣的人？」</li>
-        <li>自動場景：說「去海邊」「前往夜市」「去他家」「場景切換到醫院」，場景會自動建立並切過去（任何你說的地方都可以）</li>
+        <li>自動場景：說「去海邊」「前往夜市」「去他家」「場景切換到醫院」，會先詢問你要不要前往，確認才跳換場景（任何你說的地方都可以）</li>
         <li>自動人物：說「遇到一個叫小明的人」「我朋友阿哲來了」「我的秘書來了」，新人物會自動加入人物關係與訊息</li>
+        <li>角色能不能說話：人設編輯裡每位人物可勾選「能說話」；取消後他不會開口講台詞，只用動作／表情／寫字回應</li>
+        <li>沒有違禁詞：你打什麼字都原樣保留，髒話粗口也不會被消音，NPC 會依情緒自然反應</li>
         <li>自己加人物：人物關係面板「➕ 新增人物」，填名字、身份、性格、關係、好感與所在場景，立刻加入；自訂人物可編輯、刪除</li>
       </ul>
       <h4>數值</h4>

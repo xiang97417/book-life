@@ -129,24 +129,26 @@ global.localStorage._={};
 const legacy=g.createGame({era:"modern",name:"舊玩家",money:12345}); delete legacy.bookId; legacy.version=3;
 global.localStorage.setItem("book-life-save-v1",JSON.stringify(legacy));
 ok(g.listLocalBooks().length===1&&g.loadGame().player.name==="舊玩家","舊單存檔自動遷移進書架");
-ok(g.loadGame().version===5&&g.loadGame().threads,"遷移後 v5 含訊息串");
+ok(g.loadGame().version===6&&g.loadGame().threads,"遷移後 v6 含訊息串");
 
 
 // 1.3.0：自動場景（說到哪切到哪，任意自訂地點）
 const s5=g.createGame({era:"modern",name:"云卿",assets:"一棟別墅",money:500000});
 g.processInput(s5,"我要去海邊","act");
+ok(s5.pendingScene&&s5.pendingScene.name==="海邊"&&g.locationDef(s5,s5.locationId).name!=="海邊","跳換場景先詢問、未確認不切換");
+g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="海邊"&&s5.customLocations.some(l=>l.name==="海邊"),"說去海邊→自動建場景並切過去");
 ok(g.locationDef(s5,s5.locationId).desc.includes("海風"),"海邊場景有氛圍描述");
-g.processInput(s5,"前往夜市逛逛，遇到一個叫小明的朋友","act");
+g.processInput(s5,"前往夜市逛逛，遇到一個叫小明的朋友","act"); g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="夜市","前往夜市→切換場景");
 const ming=g.allNpcs(s5).find(n=>n.name==="小明");
 ok(ming&&ming.relationship==="朋友"&&ming.location===s5.locationId&&s5.npcs[ming.id].met,"遇到叫小明的朋友→自動加人物且在場");
 ok(Array.isArray(s5.threads[ming.id]),"自動人物有訊息串");
-g.processInput(s5,"去他家吃飯","act");
+g.processInput(s5,"去他家吃飯","act"); g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="他家","去他家→自訂場景");
-g.processInput(s5,"場景切換到醫院","act");
+g.processInput(s5,"場景切換到醫院","act"); g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="醫院","場景切換到醫院");
-g.processInput(s5,"我們去學校吧","say");
+g.processInput(s5,"我們去學校吧","say"); g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name.includes("校園"),"台詞說去學校→切到校園（已有地點不重複建）");
 ok(!s5.customLocations.some(l=>l.name==="學校"),"已有地點不建立重複場景");
 const locCount=s5.customLocations.length;
@@ -196,5 +198,58 @@ ok(indexSource.includes("m3-list-item")&&indexSource.includes('data-view="messag
 ok(cssSource.includes("env(safe-area-inset-bottom")&&cssSource.includes("min-height:48px")&&cssSource.includes("prefers-color-scheme:dark"),"safe area、48px 觸控目標、深色模式");
 ok(appSource.includes("function switchView")&&appSource.includes("nav-msg-badge"),"導覽切換與未讀徽章邏輯存在");
 ok(!appSource.includes('msgBtn.textContent'),"訊息按鈕不再覆寫 list item 內容");
+
+// 1.5.0：場景取消、無違禁詞、能不能說話、人物出現合理性、取消出場人物
+const s6=g.createGame({era:"modern",name:"云卿",assets:"一棟別墅",money:500000});
+const locBefore=s6.locationId;
+g.processInput(s6,"我要去海邊","act");
+ok(s6.pendingScene&&s6.locationId===locBefore,"自動場景先詢問不自作主張");
+g.confirmSceneTravel(s6,false);
+ok(!s6.pendingScene&&s6.locationId===locBefore,"取消跳換留在原地");
+g.processInput(s6,"我要去海邊","act"); g.confirmSceneTravel(s6,true);
+ok(g.locationDef(s6,s6.locationId).name==="海邊","確認後才跳換場景");
+ok(!s6.log.some(e=>e.text.includes("在場人物")||e.text.includes("👥 在場")),"取消出場人物列表");
+ok(!indexSource.includes('id="scene-npcs"')&&indexSource.includes('id="scene-confirm"'),"介面無出場人物、含場景確認列");
+// 無違禁詞：粗口原樣保留 + NPC 自然反應
+s6.locationId="office"; s6.period=1;
+g.processInput(s6,"幹你娘的，這什麼爛事，靠北喔","say");
+ok(s6.log.some(e=>e.type==="player-say"&&e.text.includes("幹你娘的")&&e.text.includes("靠北")),"髒話台詞逐字保留不消音");
+ok(s6.log.some(e=>e.type==="npc"&&/罵|靠|幹|火氣|難聽/.test(e.text)),"NPC 對粗口有自然情緒反應");
+const prof=g.sendMessage(s6,"partner","他媽的今天超衰，幹");
+ok(prof.text.includes("他媽的")&&s6.threads.partner.some(m=>m.from==="npc"),"訊息粗口原樣保留且對方回覆");
+const longName="幹".repeat(25);
+g.applyPersonaEdit(s6,{player:{background:"靠北".repeat(100)}});
+ok(s6.player.background.length>120,"設定欄位不被短上限吃字");
+// 能不能說話
+ok(g.npcDef(s6,"partner").canSpeak===true,"預設角色能說話");
+g.applyPersonaEdit(s6,{npcs:{partner:{canSpeak:false}}});
+ok(g.npcDef(s6,"partner").canSpeak===false,"可自訂角色不能說話");
+const threadBefore=s6.threads.partner.length;
+g.sendMessage(s6,"partner","阿凱你還好嗎");
+const lastNpc=[...s6.threads.partner].reverse().find(m=>m.from==="npc");
+ok(lastNpc&&lastNpc.text.startsWith("（動作）")&&!lastNpc.text.includes("「"),"不能說話者訊息只傳動作描述不傳文字台詞");
+ok(indexSource.includes('id="p-npc-can-speak"'),"人物編輯含能不能說話開關");
+const mute=g.addCustomNpc(s6,{name:"小啞巴",role:"不會說話的孩子",relationship:"妹妹",canSpeak:false,location:s6.locationId});
+ok(mute.npc.canSpeak===false,"新增人物可設定不能說話");
+g.applyPersonaEdit(s6,{npcs:{partner:{canSpeak:true}}});
+ok(g.npcDef(s6,"partner").canSpeak===true,"改回能說話立刻生效");
+// 人物出現合理性
+const s7=g.createGame({era:"business",name:"總裁",assets:"一棟別墅",money:5000000});
+s7.locationId="villa"; s7.period=6; // 深夜別墅
+ok(!g.presentNpcs(s7).some(x=>/秘書|助理/.test(x.role+x.relationship)),"深夜別墅不出現秘書");
+const s8=g.createGame({era:"modern",name:"云卿",assets:"一棟別墅",money:500000});
+s8.locationId="home";
+ok(!g.presentNpcs(s8).some(x=>x.id==="landlord"),"別墅裡不出現房東");
+s8.period=6; s8.locationId="office";
+ok(g.presentNpcs(s8).length===0,"深夜辦公室沒人不憑空出現");
+s8.period=1;
+ok(g.presentNpcs(s8).length>0,"白天辦公室該在的人在");
+const s9=g.createGame({era:"modern",name:"云卿",money:50000});
+g.processInput(s9,"帶著小芸一起去海邊","act"); g.confirmSceneTravel(s9,true);
+ok(g.presentNpcs(s9).some(x=>x.id==="crush"),"明確帶著的人才跟著出現");
+ok(!g.presentNpcs(s9).some(x=>x.id==="rival"),"沒帶的人不憑空跟著到海邊");
+// 登入前端靜態檢查：喚醒重試
+ok(appSource.includes("伺服器喚醒中")&&appSource.includes("wakeServer")&&appSource.includes("AbortController"),"登入冷啟動喚醒提示+自動重試");
+ok(indexSource.includes('id="account-msg"'),"帳號彈窗有狀態訊息區");
 
 console.log(`\nALL ${n} TESTS PASS`);

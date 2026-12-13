@@ -311,7 +311,9 @@ const DEFAULT_RELATIONSHIPS = {
   uncle: "野心勃勃的叔父", secretary: "首席秘書", banker: "掌握融資的銀行行長", rivalceo: "棋逢敵手的對手", grandma: "家族長輩",
   swordsman: "行蹤成謎的前輩", innkeeper: "消息靈通的相識", senior: "同門大師兄", healer: "相熟的醫者", escort: "鏢局總鏢頭",
 };
-function cleanText(v, max) { return String(v == null ? "" : v).trim().slice(0, max || 200); }
+/* 無違禁詞：任何字詞（髒話、粗口、強烈語氣）都原樣保留，永不消音/遮蔽/改寫。
+   cleanText 只做去頭尾空白與寬鬆長度上限，避免存檔爆掉，不擋任何內容。 */
+function cleanText(v, max) { return String(v == null ? "" : v).trim().slice(0, max || 2000); }
 
 /* 舊存檔遷移：補上人設欄位，保證任何版本存檔都能載入 */
 function migrateState(state) {
@@ -341,7 +343,9 @@ function migrateState(state) {
     if (!state.npcs[n.id]) state.npcs[n.id] = { trust: n.trust != null ? n.trust : 50, met: !!n.custom, mood: "平靜" };
   });
   if (!state.savedAt) state.savedAt = 0; // v3：存檔時間戳，雲端合併以新者勝
-  state.version = 5; // v5：自訂場景 customLocations + 自訂/自動人物 customNpcs（隨存檔雲端同步）
+  if (!Array.isArray(state.companions)) state.companions = []; // 明確帶著一起走的人
+  if (!state.pendingScene || typeof state.pendingScene !== "object") state.pendingScene = null;
+  state.version = 6; // v6：人物可自訂能不能說話 + 場景跳換先詢問 + 人物出現合理性（隨存檔雲端同步）
   ensureThreads(state);
   // 每次載入都依目前身份／背景／資產／住所重算，不能沿用舊存檔的 facts。
   normalizeWorldState(state);
@@ -357,12 +361,12 @@ function applyPersonaEdit(state, edit) {
   const changes = [];
   if (edit.player) {
     const p = state.player, e = edit.player;
-    if (e.name != null && cleanText(e.name, 12)) { if (cleanText(e.name, 12) !== p.name) changes.push(`你的名字改為「${cleanText(e.name, 12)}」`); p.name = cleanText(e.name, 12); }
+    if (e.name != null && cleanText(e.name, 30)) { if (cleanText(e.name, 30) !== p.name) changes.push(`你的名字改為「${cleanText(e.name, 30)}」`); p.name = cleanText(e.name, 30); }
     if (e.age != null && isFinite(Number(e.age))) p.age = clamp(Math.round(Number(e.age)), 10, 90);
     ["background", "personality", "appearance", "goals", "org", "assets", "housing", "housingText"].forEach(k => {
-      if (e[k] != null) p[k] = cleanText(e[k], k === "background" || k === "goals" || k === "assets" ? 120 : 80);
+      if (e[k] != null) p[k] = cleanText(e[k], 500);
     });
-    if (e.backstory != null) p.backstory = cleanText(e.backstory, 400);
+    if (e.backstory != null) p.backstory = cleanText(e.backstory, 2000);
     if (!p.background) p.background = "身份成謎的穿越者";
     if (!p.org) p.org = era.orgDefault;
     if (e.money != null && isFinite(Number(e.money))) {
@@ -373,13 +377,13 @@ function applyPersonaEdit(state, edit) {
     if (e.companyValue != null && isFinite(Number(e.companyValue))) p.companyValue = Math.max(0, Math.round(Number(e.companyValue)));
   }
   if (edit.world) {
-    if (edit.world.name != null && cleanText(edit.world.name, 30)) state.world.name = cleanText(edit.world.name, 30);
-    if (edit.world.background != null) state.world.background = cleanText(edit.world.background, 400);
+    if (edit.world.name != null && cleanText(edit.world.name, 60)) state.world.name = cleanText(edit.world.name, 60);
+    if (edit.world.background != null) state.world.background = cleanText(edit.world.background, 2000);
   }
   if (Array.isArray(edit.deleteNpcs)) edit.deleteNpcs.forEach(id => {
     if (deleteCustomNpc(state, id)) changes.push("已刪除自訂人物");
   });
-  if (edit.addNpc && cleanText(edit.addNpc.name, 12)) {
+  if (edit.addNpc && cleanText(edit.addNpc.name, 30)) {
     const added = addCustomNpc(state, edit.addNpc, { silent: true });
     if (added && added.created) changes.push(`新增人物「${added.npc.name}」`);
   }
@@ -392,10 +396,11 @@ function applyPersonaEdit(state, edit) {
       const before = npcDef(state, id);
       const ov = Object.assign({}, state.npcPersonas[id]);
       ["name", "role", "personality", "relationship", "appearance", "goals"].forEach(k => {
-        if (e[k] != null) ov[k] = cleanText(e[k], k === "name" ? 12 : 80);
+        if (e[k] != null) ov[k] = cleanText(e[k], k === "name" ? 30 : 500);
       });
-      if (e.secret != null) ov.secret = cleanText(e.secret, 200);
-      if (e.location != null && allLocations(state).some(l => l.id === e.location)) ov.location = e.location;
+      if (e.secret != null) ov.secret = cleanText(e.secret, 1000);
+      if (e.canSpeak != null) ov.canSpeak = !!e.canSpeak;
+      if (e.location != null && allLocations(state).some(l => l.id === e.location)) { ov.location = e.location; ov.placedByUser = true; }
       const trustVal = e.trust != null ? e.trust : e.affection;
       if (trustVal != null && isFinite(Number(trustVal))) {
         if (!state.npcs[id]) state.npcs[id] = { trust: 50, met: true, mood: "平靜" };
@@ -688,7 +693,7 @@ function markThreadRead(state, npcId) {
 function sendMessage(state, npcId, text, quoteId) {
   migrateState(state); ensureThreads(state);
   const npc = npcDef(state, npcId);
-  const content = cleanText(text, 500);
+  const content = cleanText(text, 2000);
   if (!npc || !content) return null;
   const quoted = quoteId ? (state.threads[npcId] || []).find(m => m.id === quoteId) : null;
   const msg = addThreadMessage(state, npcId, "player", content,
@@ -707,6 +712,7 @@ function sendMessage(state, npcId, text, quoteId) {
 function receiveMessage(state, npcId, text) {
   const npc = npcDef(state, npcId);
   if (!npc) return null;
+  if (!npcCanSpeak(npc)) text = `（${npc.name}沒有開口，傳來一張照片／表情貼圖，又比了比手勢，像是有話想跟你說。）`;
   const msg = addThreadMessage(state, npcId, "npc", text);
   pushLog(state, "system", null, `📩 ${npc.name} 傳來訊息：「${text}」（點右側「訊息」可引用回覆）`);
   return msg;
@@ -716,7 +722,7 @@ function receiveMessage(state, npcId, text) {
 function replyToDocument(state, docId, text) {
   migrateState(state); ensureThreads(state);
   const doc = (state.documents || []).find(d => d.id === docId);
-  const content = cleanText(text, 500);
+  const content = cleanText(text, 2000);
   if (!doc || !doc.npcId || !content) return null;
   const npc = npcDef(state, doc.npcId);
   if (!npc) return null;
@@ -749,9 +755,10 @@ function createGame(setup) {
 const era = ERAS[setup.era] || ERAS.ancient;
 const rngSeed = Math.floor(Math.random() * 1e9);
 const state = {
-version: 5, savedAt: Date.now(),
+version: 6, savedAt: Date.now(),
+pendingScene: null, companions: [],
 bookId: setup.bookId || ("book-" + Date.now().toString(36) + Math.floor(Math.random()*1e6).toString(36)),
-bookTitle: cleanText(setup.bookTitle, 40) || cleanText(setup.worldName, 30) || era.name,
+bookTitle: cleanText(setup.bookTitle, 80) || cleanText(setup.worldName, 60) || era.name,
 threads: {}, facts: null, customLocations: [], customNpcs: [],
 rngSeed, rngCalls: 0,
 eraId: era.id,
@@ -759,21 +766,21 @@ player: {
 name: setup.name || "無名氏",
 age: setup.age || 25,
 background: setup.background || "身份成謎的穿越者",
-personality: cleanText(setup.personality, 80),
-appearance: cleanText(setup.appearance, 80),
-goals: cleanText(setup.goals, 120),
-backstory: cleanText(setup.backstory, 400),
+personality: cleanText(setup.personality, 500),
+appearance: cleanText(setup.appearance, 500),
+goals: cleanText(setup.goals, 500),
+backstory: cleanText(setup.backstory, 2000),
 org: setup.org || era.orgDefault,
 assets: setup.assets || "",
-housing: cleanText(setup.housing, 20), housingText: cleanText(setup.housingText, 80),
+housing: cleanText(setup.housing, 20), housingText: cleanText(setup.housingText, 500),
 money: Math.max(0, setup.money!= null? setup.money: era.moneyDefault),
 reputation: 50, health: 85, energy: 90,
 companyValue: Math.round((setup.money!= null? setup.money: era.moneyDefault) * 1.6),
 dealsSigned: 0, passiveIncome: 0,
 },
 world: {
-name: cleanText(setup.worldName, 30) || era.name,
-background: setup.worldBackground != null ? cleanText(setup.worldBackground, 400) : era.desc,
+name: cleanText(setup.worldName, 60) || era.name,
+background: setup.worldBackground != null ? cleanText(setup.worldBackground, 2000) : era.desc,
 },
 npcPersonas: (setup.npcPersonas && typeof setup.npcPersonas === "object") ? JSON.parse(JSON.stringify(setup.npcPersonas)) : {},
 day: 1, period: 1, // 上午
@@ -814,11 +821,7 @@ pushLog(state, "narrator", null, `這個世界「${state.world.name}」的背景
 pushLog(state, "system", null, "🏠 設定已錄入世界：" + factsSummary(state) + "。之後的地點、人物與事件都會依此發展。");
 const loc = locationDef(state, state.locationId);
 pushLog(state, "narrator", null, `${loc.desc}`);
-const here = npcsAt(state, loc.id);
-if (here.length) {
-here.forEach(n => { state.npcs[n.id].met = true;});
-pushLog(state, "system", null, `👥 在場人物：${here.map(n => n.name + "（" + n.role + "）").join("、")}`);
-}
+presentNpcs(state).forEach(n => { state.npcs[n.id].met = true; });
 pushLog(state, "system", null, "🗂️ 你的文件匣裡有待處理的文件，點右側（手機在下方）文件即可閱讀、簽署或談判。");
 pushLog(state, "system", null, "✍️ 在下方輸入你的行動或台詞，故事由你推進。試試：「查看文件」「調查四周」，或切換說話模式直接開口。");
 return state;
@@ -853,6 +856,7 @@ const merged = Object.assign({}, base, ov);
 if (!merged.relationship) merged.relationship = DEFAULT_RELATIONSHIPS[id] || "";
 if (!merged.appearance) merged.appearance = "";
 if (!merged.goals) merged.goals = "";
+  if (merged.canSpeak == null) merged.canSpeak = true;
 merged.avatar = ov.avatar || (ov.name ? ov.name[0] : base.avatar);
   // 設定一致性：自有住所就沒有房東——王阿姨改為社區鄰居、不再住你家
   const facts = state.facts || parseWorldFacts(state);
@@ -867,7 +871,37 @@ merged.avatar = ov.avatar || (ov.name ? ov.name[0] : base.avatar);
   return merged;
 }
 function allNpcs(state) { return eraOf(state).npcs.concat(state.customNpcs || []).map(n => npcDef(state, n.id)).filter(Boolean); }
-function npcsAt(state, locationId) { return allNpcs(state).filter(n => n.location === locationId);}
+function npcCanSpeak(npc) { return !npc || npc.canSpeak !== false; }
+/* 人物出現合理性：不會出現在某個地方的人不要憑空出現。
+   判斷：所屬場景、私人住所、夜晚、工作身份、時代、是否被邀請/帶著一起來。 */
+function npcPlausibleAt(state, npc, locationId) {
+  if (!npc) return false;
+  if (npc.eraId && npc.eraId !== state.eraId) return false; // 古代人物不進現代場景，反之亦然
+  const invited = npc.invitedTo === locationId || (state.companions || []).includes(npc.id);
+  if (invited) return true;
+  if (npc.location !== locationId) return false;
+  if (npc.placedByUser) return true; // 用戶親自在編輯器指定所在場景，尊重設定
+  const loc = locationDef(state, locationId);
+  const who = (npc.role || "") + " " + (npc.relationship || "");
+  const close = /女朋友|男朋友|妻子|丈夫|老婆|老公|未婚|青梅|心上人|媽媽|爸爸|母親|父親|妹妹|弟弟|姐姐|哥哥|奶奶|爺爺|家人|管家|丫鬟|侍衛|護衛|寵物|同住|室友/.test(who);
+  const work = /秘書|助理|投資人|經理|行長|掌櫃|老闆|上司|同事|合夥人|對手|房東|銀行|董事/.test(who);
+  const isHome = locationId === homeLocationId(state);
+  const isPrivate = isHome || /臥室|閨房|臥房|你的房間/.test(loc.name);
+  if (isPrivate && work && !close) return false; // 秘書/房東不該出現在你的別墅臥室
+  const night = state.period >= 5; // 夜晚/深夜
+  if (night && isPrivate && !close) return false;
+  if (night && /辦公室|公司|商場|市集|校園|學校|銀行|商行|寫字樓/.test(loc.name) && !close) return false;
+  if (loc.custom && !npc.encounteredAt && !close) {
+    // 自訂場景只讓身份合理的人在場（醫生在醫院、店員在店裡…），其他人不跟著憑空出現
+    const rolePlace = [[/醫生|護士|大夫|醫者/, /醫院|診所|病房|藥/], [/店員|服務生|掌櫃|老闆/, /店|餐廳|咖啡|商場|夜市|市集|市場|酒樓|茶館/],
+      [/老師|同學|學生/, /學校|校園|教室|圖書館/], [/警察|律師/, /警察局|派出所|法院|律師/], [/秘書|助理|同事|合夥人|經理/, /公司|辦公室|會議室|工作室|集團/],
+      [/劍客|俠客|鏢頭|侍衛/, /江湖|客棧|鏢局|山|寺/], [/鄰居|房東/, /家|公寓|社區|咖啡/]];
+    const matched = rolePlace.some(([r, pl]) => r.test(who) && pl.test(loc.name));
+    if (work && !matched) return false;
+  }
+  return true;
+}
+function npcsAt(state, locationId) { return allNpcs(state).filter(n => npcPlausibleAt(state, n, locationId));}
 function presentNpcs(state) { return npcsAt(state, state.locationId);}
 function locationDef(state, id) { return allLocations(state).find(l => l.id === id) || eraOf(state).locations[0]; }
 
@@ -1083,11 +1117,11 @@ pushLog(state, "system", null, "⭐ 聲望 +3");
 state.player.dealsSigned += 1;
 if (npc) {
 changeTrust(state, npc.id, 6, "合作愉快");
-pushLog(state, "npc", npc.name, pick(state, [
+npcSay(state, npc, pick(state, [
 "合作愉快。跟你做事，就是爽快。",
 "好！我就知道沒看錯人。往後還請多多關照。",
 "簽了就好。這一局，我們雙贏。",
-]), { role: npc.role, avatar: npc.avatar});
+]));
 }
 checkQuests(state);
 return true;
@@ -1120,11 +1154,11 @@ const npc = npcDef(state, doc.npcId);
 pushLog(state, "narrator", null, `你把《${doc.title}》推了回去，態度明確——這份文件，你不簽。`);
 if (npc) {
 changeTrust(state, npc.id, doc.deal === "none"? -4: -8, "被拒絕");
-pushLog(state, "npc", npc.name, pick(state, [
+npcSay(state, npc, pick(state, [
 "……好，既然你心意已決，我也不強求。只是往後，怕是難再有這樣的機會。",
 "你可想清楚了？錯過這村，可沒這店。",
 "哼。有骨氣。咱們走著瞧。",
-]), { role: npc.role, avatar: npc.avatar});
+]));
 }
 checkQuests(state);
 }
@@ -1145,7 +1179,7 @@ state.npcs[npc.id].met = true;
 const line = doc.deal === "income"
 ? `《${doc.title}》我方開價 ${fmt(doc.amount)} ${era.currency}。這個價，已經很有誠意了。你若有想法，不妨直說——用說話模式告訴我你的價碼。`
 : `《${doc.title}》作價 ${fmt(doc.amount)} ${era.currency}，一分不少……當然，你若真心想要，價錢也不是不能商量。用說話模式出個價我聽聽。`;
-pushLog(state, "npc", npc.name, line, { role: npc.role, avatar: npc.avatar});
+npcSay(state, npc, line);
 }
 pushLog(state, "system", null, "🤝 談判中：切換「說話」模式出價（例如「我出八千」），或說「成交」接受現價、「算了」結束談判。");
 }
@@ -1160,7 +1194,7 @@ if (!doc || doc.status!== "pending") { state.negotiation = null; return false;}
 const npc = npcDef(state, doc.npcId);
 neg.rounds += 1;
 if (era.currency === "萬元" && amount >= 10000 && amount / 10000 >= doc.amount * 0.2 && amount / 10000 <= doc.amount * 3) amount = Math.round(amount / 10000);
-const say = text => { if (npc) pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});};
+const say = text => { if (npc) npcSay(state, npc, text);};
 
 if (doc.deal === "income") {
 // 對方付錢給玩家，玩家開價越高越好，對方上限 doc.limit
@@ -1323,11 +1357,11 @@ removeItem(state, itemId);
 pushLog(state, "narrator", null, `你把「${inv.name}」遞給${npc.name}。`);
 const gain = 18 + Math.floor(rand(state) * 10);
 changeTrust(state, npc.id, gain, "收到禮物");
-pushLog(state, "npc", npc.name, pick(state, [
+npcSay(state, npc, pick(state, [
 "這……太貴重了。我收下，心意我記住了。",
 "你有心了。往後有事，儘管開口。",
 "哎呀，這怎麼好意思。那我就不客氣了，謝謝你。",
-]), { role: npc.role, avatar: npc.avatar});
+]));
 checkQuests(state);
 }
 
@@ -1460,7 +1494,7 @@ function secretFor(name, rel, role) {
 function addCustomNpc(state, spec, opts) {
   opts = opts || {};
   spec = spec || {};
-  const name = cleanText(spec.name, 12);
+  const name = cleanText(spec.name, 30);
   if (!name) return null;
   const existing = allNpcs(state).find(n => n.name === name);
   if (existing) {
@@ -1468,18 +1502,21 @@ function addCustomNpc(state, spec, opts) {
     state.npcs[existing.id].met = true;
     return { npc: existing, created: false };
   }
-  const rel = cleanText(spec.relationship, 40) || inferRelationship(spec.context || "", spec.role);
-  const role = cleanText(spec.role, 60) || (rel === "剛認識的人" ? "剛結識的人物" : `你的${rel}`);
+  const rel = cleanText(spec.relationship, 200) || inferRelationship(spec.context || "", spec.role);
+  const role = cleanText(spec.role, 200) || (rel === "剛認識的人" ? "剛結識的人物" : `你的${rel}`);
   const trust = spec.trust != null ? clamp(Math.round(Number(spec.trust) || 0), 0, 100)
     : spec.affection != null ? clamp(Math.round(Number(spec.affection) || 0), 0, 100) : defaultTrustFor(rel);
   const locId = spec.location && allLocations(state).some(l => l.id === spec.location) ? spec.location : state.locationId;
   const npc = {
     id: uid("npc"), name, role, location: locId,
-    personality: cleanText(spec.personality, 60) || personalityFor(name, spec.context),
-    relationship: rel, appearance: cleanText(spec.appearance, 80),
-    goals: cleanText(spec.goals, 80),
-    secret: cleanText(spec.secret, 200) || secretFor(name, rel, role),
+    personality: cleanText(spec.personality, 500) || personalityFor(name, spec.context),
+    relationship: rel, appearance: cleanText(spec.appearance, 500),
+    goals: cleanText(spec.goals, 500),
+    secret: cleanText(spec.secret, 1000) || secretFor(name, rel, role),
     trust, avatar: name[0], custom: true, auto: !!opts.auto,
+    canSpeak: spec.canSpeak != null ? !!spec.canSpeak : true,
+    eraId: state.eraId, encounteredAt: opts.auto ? locId : null,
+    placedByUser: !!spec.placedByUser,
     greet: [
       `你好，我是${name}。${role}，以後還請多指教。`,
       `${name}看著你，笑了笑：「來了？正等你呢。」`,
@@ -1510,7 +1547,7 @@ function parseCharacterSpecs(state, text) {
   const specs = [];
   const seen = new Set();
   const push = (name, context) => {
-    name = cleanText(name, 12).replace(/^(一個|一位|那個|這位|叫|名叫)/, "")
+    name = cleanText(name, 30).replace(/^(一個|一位|那個|這位|叫|名叫)/, "")
       .replace(/^(我的|我|朋友|同學|同事|死黨|秘書|保鑣|助理|司機|管家|女朋友|男朋友)+/, "")
       .replace(/(的朋友|的同學|的同事|的男人|的女人|的女孩|的男孩|的人|走進來|走進|走過來|推門進來|出現了|來了|到了|朋友|同學|同事)+$/, "");
     if (/(來了|走進|走過|出現|朋友|秘書|保鑣|我的|一個|一位|遇到|看見)/.test(name)) return;
@@ -1544,10 +1581,15 @@ function parseCharacterSpecs(state, text) {
   }
   return specs;
 }
-/* 從一句話自動切場景 + 加人物。回傳 {loc, createdLocation, added:[npc...]} */
+/* 從一句話偵測場景 + 人物。場景跳換先詢問用戶，確認才切換（opts.sceneConfirmed 時直接切，
+   例如用戶親手點快捷按鈕前往）。回傳 {loc, createdLocation, added, moved, pending} */
+function companionIdsFromText(state, text) {
+  if (!/(帶著|帶|跟|和|與|約|一起|陪)/.test(text)) return [];
+  return allNpcs(state).filter(n => text.includes(n.name)).map(n => n.id);
+}
 function autoWorldFromText(state, text, opts) {
   opts = opts || {};
-  const result = { loc: null, createdLocation: false, added: [], moved: false };
+  const result = { loc: null, createdLocation: false, added: [], moved: false, pending: null };
   const sceneName = opts.noScene ? null : parseSceneName(text);
   let targetLoc = null;
   if (sceneName) {
@@ -1555,24 +1597,40 @@ function autoWorldFromText(state, text, opts) {
     if (found) { targetLoc = found.loc; result.createdLocation = found.created; result.loc = found.loc; }
   }
   const specs = opts.noCharacters ? [] : parseCharacterSpecs(state, text);
+  const companions = companionIdsFromText(state, text);
+  if (targetLoc && targetLoc.id !== state.locationId && !opts.sceneConfirmed) {
+    state.pendingScene = { locId: targetLoc.id, name: targetLoc.name, specs, companionIds: companions, sourceText: String(text || "") };
+    result.pending = state.pendingScene;
+    pushLog(state, "system", null, `📍 要前往「${targetLoc.name}」嗎？按下方「確認前往」才會跳換場景，取消就留在這裡繼續。`);
+    return result;
+  }
   specs.forEach(spec => {
     const r = addCustomNpc(state, Object.assign({}, spec, { location: targetLoc ? targetLoc.id : state.locationId }), { auto: true });
     if (r && r.created) result.added.push(r.npc);
-    else if (r && targetLoc) { /* 已有的人物被提到要一起去：把他移到新場景 */ 
-      const ov = state.npcPersonas[r.npc.id] = Object.assign({}, state.npcPersonas[r.npc.id]);
-      ov.location = targetLoc.id;
-    }
   });
   if (targetLoc && targetLoc.id !== state.locationId) {
+    state.companions = companions;
     travelTo(state, targetLoc);
     result.moved = true;
   } else if (result.added.length) {
-    result.added.forEach(n => {
-      const tone = npcTone(state, n);
-      pushLog(state, "npc", n.name, (tone ? tone + " " : "") + pick(state, n.greet), { role: n.role, avatar: n.avatar });
-    });
+    result.added.forEach(n => npcSay(state, n, pick(state, n.greet)));
   }
   return result;
+}
+/* 用戶回答場景詢問：確認才跳換並把該場景遇到的人物加入；取消留在原地 */
+function confirmSceneTravel(state, accept) {
+  const pending = state.pendingScene;
+  if (!pending) return false;
+  state.pendingScene = null;
+  if (!accept) {
+    pushLog(state, "narrator", null, `你決定先不去「${pending.name}」，留在${locationDef(state, state.locationId).name}，故事在這裡繼續。`);
+    return false;
+  }
+  const loc = locationDef(state, pending.locId);
+  (pending.specs || []).forEach(spec => addCustomNpc(state, Object.assign({}, spec, { location: loc.id }), { auto: true }));
+  state.companions = pending.companionIds || [];
+  travelTo(state, loc);
+  return true;
 }
 
 
@@ -1583,10 +1641,9 @@ pushLog(state, "narrator", null, `你來到${loc.name}。${loc.desc}`);
 const here = presentNpcs(state);
 if (here.length) {
 here.forEach(n => { state.npcs[n.id].met = true;});
-pushLog(state, "system", null, `👥 在場人物：${here.map(n => n.name + "（" + n.role + "）").join("、")}`);
 const n = here[0];
-const tone = npcTone(state, n);
-pushLog(state, "npc", n.name, (tone ? tone + " " : "") + pick(state, n.greet), { role: n.role, avatar: n.avatar});
+const tone = npcCanSpeak(n) ? npcTone(state, n) : "";
+npcSay(state, n, (tone ? tone + " " : "") + pick(state, n.greet));
 } else {
 pushLog(state, "narrator", null, "這裡暫時沒有其他人，正好讓你靜下心來想想下一步。");
 }
@@ -1595,8 +1652,7 @@ pushLog(state, "narrator", null, "這裡暫時沒有其他人，正好讓你靜�
 function lookAround(state) {
 const loc = locationDef(state, state.locationId);
 pushLog(state, "narrator", null, `${loc.desc}`);
-const here = presentNpcs(state);
-if (here.length) pushLog(state, "system", null, `👥 在場：${here.map(n => `${n.name}（${n.role}，好感 ${state.npcs[n.id].trust}）`).join("、")}`);
+presentNpcs(state).forEach(n => { state.npcs[n.id].met = true; });
 const docs = pendingDocs(state);
 if (docs.length) pushLog(state, "system", null, `🗂️ 待處理文件：${docs.map(d => `《${d.title}》`).join("、")}`);
 pushLog(state, "system", null, `📍 可前往：${allLocations(state).filter(l => l.id!== loc.id).map(l => l.name).join("、")}`);
@@ -1640,8 +1696,50 @@ pushLog(state, "system", null, `💰 +${fmt(gain)} ${era.currency}（餘額 ${fm
 
 /* ───────────────────────── NPC 對話回應 ───────────────────────── */
 function npcSay(state, npc, text) {
-state.npcs[npc.id].met = true;
-pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});
+  if (!npc) return;
+  state.npcs[npc.id].met = true;
+  if (!npcCanSpeak(npc)) {
+    // 不能說話的角色不開口講台詞：用動作/表情/寫字描述反應，訊息裡也是動作描述
+    const desc = pick(state, [
+      `${npc.name}沒有開口，只是看著你，輕輕點了點頭，眼神裡像是有很多話。`,
+      `${npc.name}比了比手勢，又拿出紙筆寫給你看，神情很認真。`,
+      `${npc.name}張了張嘴卻發不出聲音，伸手拉了拉你的衣袖，用表情回應你。`,
+      `${npc.name}安靜地望著你，嘴角動了動，最後只是輕輕搖頭／點頭，把心意都放在眼神裡。`,
+    ]);
+    const entry = { id: uid("log"), type: "narrator", speaker: null, text: desc, day: state.day, period: state.period };
+    state.log.push(entry);
+    const m = addThreadMessage(state, npc.id, "npc", `（動作）${desc}`);
+    entry.messageId = m.id; entry.threadNpcId = npc.id;
+    if (state.log.length > 400) state.log = state.log.slice(-400);
+    return;
+  }
+  pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});
+}
+/* 無違禁詞：用戶講髒話/粗口原樣保留，NPC 依情緒自然反應，不消音、不裝沒聽到 */
+const STRONG_LANGUAGE = /幹你|靠北|靠腰|他媽|媽的|操你|操|幹|屌|雞掰|機掰|白痴|智障|廢物|垃圾|去死|滾蛋|王八蛋|混蛋|賤人|婊子|fuck|shit|bitch/i;
+function strongLanguageReaction(state, npc, text) {
+  if (!STRONG_LANGUAGE.test(text)) return false;
+  const trust = state.npcs[npc.id].trust;
+  const directed = /(你|妳|他媽的你|幹你|操你|去死|滾)/.test(text);
+  if (directed) {
+    changeTrust(state, npc.id, -6, "對他爆粗口");
+    npcSay(state, npc, pick(state, [
+      "你罵我？你他媽再說一次試試看！有話不能好好講嗎？",
+      "靠，你衝著我來是怎樣？我招你惹你了？",
+      "幹，你這話也太難聽了。我聽了很不爽，你最好給我一個解釋。",
+    ]));
+  } else if (trust >= 60) {
+    npcSay(state, npc, pick(state, [
+      "幹，誰惹你了？跟我講，我陪你一起罵，罵完咱們想辦法弄回去。",
+      "靠北，火氣這麼大。來，先坐下，慢慢講給我聽。",
+    ]));
+  } else {
+    npcSay(state, npc, pick(state, [
+      "……你這火氣也太大了。罵完了嗎？罵完我們談正事。",
+      "嘖，講話這麼衝。到底發生什麼事了？",
+    ]));
+  }
+  return true;
 }
 
 /* 玩家說話後，在場 NPC（或談判對象）依關鍵字回應 */
@@ -1681,6 +1779,7 @@ return;
 const npc = here.find(n => { const short = n.name.replace(/姑娘|掌櫃|總|經理|大夫|侍衛|秘書|行長|夫人|劍客|娘子|師兄|醫仙|鏢頭/g, ""); return text.includes(n.name) || (short.length >= 1 && text.includes(short)); }) || here[0];
 const trust = state.npcs[npc.id].trust;
 const warm = trust >= 60, cold = trust < 35;
+if (strongLanguageReaction(state, npc, text)) return;
 
 // 人設問答：NPC 依目前（可編輯的）人設回答
 if (/我們是什麼關係|你和我|你跟我|什麼關係|你是誰|介紹一下你自己|你的性格|你是什麼樣的人/.test(text)) {
@@ -1781,7 +1880,8 @@ changeTrust(state, npc.id, 1, "交談");
 }
 
 /* ───────────────────────── 主輸入處理 ───────────────────────── */
-function processInput(state, rawText, mode) {
+function processInput(state, rawText, mode, opts) {
+opts = opts || {};
 const era = eraOf(state);
 const text = (rawText || "").trim();
 if (!text) return state;
@@ -1796,8 +1896,8 @@ if (sayPrefix) { isSay = true; content = sayPrefix[2];}
 if (isSay) {
 // 玩家台詞逐字呈現，絕不改寫
 pushLog(state, "player-say", state.player.name, content);
-autoWorldFromText(state, content);
-respondToSpeech(state, content);
+const autoSay = autoWorldFromText(state, content, opts);
+if (!autoSay.pending) respondToSpeech(state, content);
 advanceTime(state, 1);
 checkQuests(state);
 return state;
@@ -1879,11 +1979,18 @@ advanceTime(state, 1); maybeEvent(state); return state;
 const dest = allLocations(state).find(l => l.id!== state.locationId &&
 (t.includes(l.name) || l.keywords.some(k => k.length >= 2 && t.includes(k))));
 if (dest && /去|前往|到|回|走|出發|逛|切換|換到/.test(t)) {
-parseCharacterSpecs(state, t).forEach(spec => addCustomNpc(state, Object.assign({}, spec, { location: dest.id }), { auto: true }));
-travelTo(state, dest);
-advanceTime(state, 1); maybeEvent(state); return state;
+  if (!opts.sceneConfirmed) {
+    state.pendingScene = { locId: dest.id, name: dest.name, specs: parseCharacterSpecs(state, t), companionIds: companionIdsFromText(state, t), sourceText: t };
+    pushLog(state, "system", null, `📍 要前往「${dest.name}」嗎？按下方「確認前往」才會跳換場景，取消就留在這裡繼續。`);
+    return state;
+  }
+  parseCharacterSpecs(state, t).forEach(spec => addCustomNpc(state, Object.assign({}, spec, { location: dest.id }), { auto: true }));
+  state.companions = companionIdsFromText(state, t);
+  travelTo(state, dest);
+  advanceTime(state, 1); maybeEvent(state); return state;
 }
-const auto = autoWorldFromText(state, t);
+const auto = autoWorldFromText(state, t, opts);
+if (auto.pending) return state;
 if (auto.moved || auto.added.length) {
 advanceTime(state, 1); maybeEvent(state); checkQuests(state); return state;
 }
@@ -2248,10 +2355,7 @@ if (typeof document !== "undefined") {
     const loc = locationDef(state, state.locationId);
     $("scene-location").textContent = loc.icon + " " + loc.name;
     $("scene-time").textContent = `第 ${state.day} 天 · ${PERIODS[state.period]}`;
-    const here = presentNpcs(state);
-    $("scene-npcs").innerHTML = here.length
-      ? here.map(n => `<span class="npc-tag">${esc(n.name)} <small>${esc(n.role)} · 好感 ${state.npcs[n.id].trust}</small></span>`).join("")
-      : `<span class="npc-tag">四下無人</span>`;
+    const sn = $("scene-npcs"); if (sn) sn.innerHTML = ""; // 不再顯示出場人物列表
   }
 
   function entryHtml(e) {
@@ -2390,13 +2494,13 @@ if (typeof document !== "undefined") {
         if (c.persona) { openPersonaEditor(); return; }
         if (c.messages) { openMessages(); return; }
         if (c.library) { openLibrary(); return; }
-        submitInput(c.act, "act");
+        submitInput(c.act, "act", { sceneConfirmed: true }); // 親手點前往按鈕 = 已確認，不再重複詢問
       });
     });
   }
 
   function renderAll(scroll) {
-    renderStats(); renderScene(); renderLog(scroll); renderSide(); renderChips();
+    renderStats(); renderScene(); renderLog(scroll); renderSide(); renderChips(); renderSceneConfirm();
   }
   function afterAction() {
     renderAll(true);
@@ -2784,6 +2888,7 @@ if (typeof document !== "undefined") {
     $("p-npc-secret").value = d.secret || "";
     $("p-npc-trust").value = d.trust != null ? d.trust : (state.npcs[id] ? state.npcs[id].trust : 50);
     fillNpcLocationOptions(d.location || state.locationId);
+    $("p-npc-can-speak").checked = d.canSpeak !== false;
     $("p-npc-delete").disabled = !base.custom;
     $("p-npc-delete").textContent = base.custom ? "🗑️ 刪除此自訂人物" : "🗑️ 原有人物不能刪除";
   }
@@ -2796,6 +2901,7 @@ if (typeof document !== "undefined") {
     $("p-npc-role").placeholder = "例如：花店老闆／我的保鑣";
     $("p-npc-relationship").placeholder = "例如：鄰居／女朋友／死黨";
     $("p-npc-trust").value = 60;
+    $("p-npc-can-speak").checked = true;
     fillNpcLocationOptions(state.locationId);
     $("p-npc-delete").disabled = true;
     $("p-npc-delete").textContent = "🗑️ 刪除此自訂人物";
@@ -2813,6 +2919,7 @@ if (typeof document !== "undefined") {
       secret: $("p-npc-secret").value.trim(),
       trust: Number($("p-npc-trust").value),
       location: $("p-npc-location").value,
+      canSpeak: $("p-npc-can-speak").checked,
     };
   }
   function openPersonaEditor(startWithNewNpc) {
@@ -2853,10 +2960,18 @@ if (typeof document !== "undefined") {
       ? "說話模式：你打的每個字都是你親口說的台詞，NPC 會直接回應。出價、表白、威脅、道歉都可以。"
       : "行動模式：描述你做什麼。切換「說話」則是逐字說出你的台詞。Enter 送出、Shift+Enter 換行。";
   }
-  function submitInput(text, forceMode) {
+  function submitInput(text, forceMode, opts) {
     if (!state) return;
-    processInput(state, text, forceMode || mode);
+    processInput(state, text, forceMode || mode, opts);
     afterAction();
+  }
+  function renderSceneConfirm() {
+    const box = $("scene-confirm");
+    if (!box) return;
+    if (state && state.pendingScene) {
+      box.classList.remove("hidden");
+      $("scene-confirm-text").textContent = `📍 要前往「${state.pendingScene.name}」嗎？`;
+    } else box.classList.add("hidden");
   }
 
 
@@ -2884,14 +2999,45 @@ if (typeof document !== "undefined") {
     } catch (e) {}
     renderAccount();
   }
-  async function api(path, opts) {
-    const r = await fetch(API_BASE + path, Object.assign({}, opts, {
-      headers: Object.assign({ "Content-Type": "application/json" },
-        auth ? { Authorization: "Bearer " + auth.token } : {},
-        (opts && opts.headers) || {}),
-    }));
-    const json = await r.json().catch(() => null);
-    return { status: r.status, json };
+  /* 伺服器免費版會睡著，冷啟動可達 1–2 分鐘：請求加逾時+自動重試，
+     並回報「喚醒中」狀態，絕不讓用戶以為登入壞了或按了沒反應。 */
+  async function api(path, opts, retryOpts) {
+    retryOpts = retryOpts || {};
+    const attempts = retryOpts.attempts || 1;
+    let lastErr = null;
+    for (let i = 1; i <= attempts; i++) {
+      try {
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), retryOpts.timeoutMs || 25000) : null;
+        const r = await fetch(API_BASE + path, Object.assign({}, opts, {
+          signal: ctrl ? ctrl.signal : undefined,
+          headers: Object.assign({ "Content-Type": "application/json" },
+            auth ? { Authorization: "Bearer " + auth.token } : {},
+            (opts && opts.headers) || {}),
+        }));
+        if (timer) clearTimeout(timer);
+        const json = await r.json().catch(() => null);
+        if (r.status >= 502 && i < attempts) { // 冷啟動期間的閘道錯誤，重試
+          if (retryOpts.onRetry) retryOpts.onRetry(i, attempts);
+          await new Promise(res => setTimeout(res, 3000));
+          continue;
+        }
+        return { status: r.status, json };
+      } catch (e) {
+        lastErr = e;
+        if (i < attempts) {
+          if (retryOpts.onRetry) retryOpts.onRetry(i, attempts);
+          await new Promise(res => setTimeout(res, 3000));
+        }
+      }
+    }
+    throw lastErr || new Error("network");
+  }
+  let wakePinged = false;
+  function wakeServer() { // 提早喚醒伺服器，等用戶打完帳密就醒了
+    if (wakePinged) return; wakePinged = true;
+    fetch(API_BASE + "/health").catch(() => {});
+    setTimeout(() => { wakePinged = false; }, 120000);
   }
   function renderAccount() {
     const label = auth ? `👤 ${auth.username}` : "👤 登入／註冊";
@@ -2997,25 +3143,45 @@ if (typeof document !== "undefined") {
   async function doAuth(kind) {
     const username = $("acc-username").value.trim();
     const password = $("acc-password").value;
-    if (!username || !password) { toast("請輸入帳號和密碼"); return; }
+    const msg = $("account-msg");
+    const setMsg = t => { if (msg) msg.textContent = t; };
+    if (!username || !password) { setMsg("請輸入帳號和密碼"); toast("請輸入帳號和密碼"); return; }
+    if (username.length < 2) { setMsg("帳號至少 2 個字"); return; }
+    if (password.length < 4) { setMsg("密碼至少 4 個字"); return; }
+    const btnL = $("btn-login"), btnR = $("btn-register");
+    const origL = btnL.textContent, origR = btnR.textContent;
+    btnL.disabled = true; btnR.disabled = true;
+    const busy = t => { setMsg(t); (kind === "login" ? btnL : btnR).textContent = t; };
+    busy("⏳ 連線中…");
     try {
       const { status, json } = await api("/api/auth/" + kind, {
         method: "POST", body: JSON.stringify({ username, password }),
-      });
-      if (status !== 200) { toast("⚠️ " + ((json && json.error) || "登入失敗，請稍後再試")); return; }
+      }, { attempts: 8, timeoutMs: 25000, onRetry: (i) => busy(`⏳ 伺服器喚醒中，請稍等…（第 ${i + 1} 次嘗試，最久約 2 分鐘，不要關閉）`) });
+      if (status !== 200) {
+        const err = (json && json.error) || "登入失敗，請稍後再試";
+        setMsg("⚠️ " + err); toast("⚠️ " + err);
+        return;
+      }
       setAuth({ token: json.token, username: json.username });
       $("acc-password").value = "";
+      setMsg(kind === "register" ? "🎉 註冊成功，進度會自動存雲端" : "👋 歡迎回來，" + json.username);
       toast(kind === "register" ? "🎉 註冊成功，進度會自動存雲端" : "👋 歡迎回來，" + json.username);
       await mergeCloudSave();
       renderAccount();
     } catch (e) {
-      toast("⚠️ 連不上伺服器（第一次可能要等約一分鐘喚醒），本機進度不受影響");
+      setMsg("⚠️ 伺服器還沒醒或網路不穩，請等一下再按一次（本機進度不受影響，訪客也能先玩）");
+      toast("⚠️ 連不上伺服器，請稍後再試");
+    } finally {
+      btnL.disabled = false; btnR.disabled = false;
+      btnL.textContent = origL; btnR.textContent = origR;
     }
   }
 
   /* ── 事件綁定 ── */
   document.addEventListener("DOMContentLoaded", () => {
-    renderEraCards(); renderPresets(); showSetup(); renderAccount(); mergeCloudSave();
+    renderEraCards(); renderPresets(); showSetup(); renderAccount(); mergeCloudSave(); wakeServer();
+    $("scene-confirm-yes").addEventListener("click", () => { if (state) { confirmSceneTravel(state, true); advanceTime(state, 1); maybeEvent(state); afterAction(); } });
+    $("scene-confirm-no").addEventListener("click", () => { if (state) { confirmSceneTravel(state, false); afterAction(); } });
 
     $("setup-form").addEventListener("submit", e => {
       e.preventDefault();
@@ -3142,6 +3308,7 @@ if (typeof document !== "undefined") {
       $("p-npc-goals").value = "";
       $("p-npc-secret").value = base.secret;
       $("p-npc-trust").value = base.trust != null ? base.trust : 50;
+      $("p-npc-can-speak").checked = base.canSpeak !== false;
       fillNpcLocationOptions(base.location);
       toast("↺ 已還原為原設定，按「套用新設定」後生效");
     });
@@ -3156,7 +3323,7 @@ if (typeof document !== "undefined") {
           personality: $("p-npc-personality").value.trim(), relationship: $("p-npc-relationship").value.trim(),
           appearance: $("p-npc-appearance").value.trim(), goals: $("p-npc-goals").value.trim(),
           secret: $("p-npc-secret").value.trim(), trust: Number($("p-npc-trust").value),
-          location: $("p-npc-location").value,
+          location: $("p-npc-location").value, canSpeak: $("p-npc-can-speak").checked, placedByUser: true,
         };
       }
       stashNpcEditor();
@@ -3185,7 +3352,7 @@ if (typeof document !== "undefined") {
       toast("✏️ 人設／背景已更新，立刻生效");
     });
 
-    const openAccount = () => { renderAccount(); $("account-modal").classList.remove("hidden"); };
+    const openAccount = () => { renderAccount(); wakeServer(); $("account-modal").classList.remove("hidden"); };
     const closeAccount = () => $("account-modal").classList.add("hidden");
     $("btn-account").addEventListener("click", openAccount);
     $("btn-account-setup").addEventListener("click", openAccount);
@@ -3214,5 +3381,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay };
 }

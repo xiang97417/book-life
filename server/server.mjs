@@ -212,29 +212,30 @@ async function authUser(req) {
   if (!m) return null;
   return store.userByToken(sha256(m[1].trim()));
 }
-const validUsername = u => typeof u === "string" && /^[\w\u4e00-\u9fff-]{2,20}$/.test(u.trim());
+const validUsername = u => typeof u === "string" && u.trim().length >= 2 && u.trim().length <= 30 && !/\s/.test(u.trim()); // 無違禁詞：帳號不擋任何字詞
 
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
     const p = url.pathname;
     if (req.method === "OPTIONS") return send(res, 204, "");
-    if (p === "/health") return send(res, 200, { ok: true, service: "book-life", storage: store.kind });
+    if (p === "/health" || p === "/api/health") return send(res, 200, { ok: true, service: "book-life", storage: store.kind });
 
     if (p === "/api/auth/register" || p === "/api/auth/login") {
       if (req.method !== "POST") return send(res, 405, { error: "method" });
       const { username, password } = await readBody(req);
       const name = typeof username === "string" ? username.trim() : "";
-      if (!validUsername(name)) return send(res, 400, { error: "帳號需 2–20 字（中文、英文、數字、_、-）" });
-      if (typeof password !== "string" || password.length < 6) return send(res, 400, { error: "密碼至少 6 個字" });
+      if (!validUsername(name)) return send(res, 400, { error: "帳號需 2–30 字，不能有空格" });
+      if (typeof password !== "string" || password.length < 4) return send(res, 400, { error: "密碼至少 4 個字" });
       if (p.endsWith("register")) {
-        if (await store.getUser(name)) return send(res, 409, { error: "這個帳號已被註冊，請直接登入" });
+        if (await store.getUser(name)) return send(res, 409, { error: "這個帳號已經註冊過了，請直接按「登入」" });
         const user = await store.createUser(name, hashPassword(password));
         return send(res, 200, { token: await issueToken(user), username: name });
       }
       const user = await store.getUser(name);
-      if (!user || !verifyPassword(password, user.password_hash))
-        return send(res, 401, { error: "帳號或密碼不正確" });
+      if (!user) return send(res, 404, { error: "這個帳號還沒註冊，請按「註冊新帳號」" });
+      if (!verifyPassword(password, user.password_hash))
+        return send(res, 401, { error: "密碼錯誤，請再確認一次" });
       return send(res, 200, { token: await issueToken(user), username: name });
     }
 

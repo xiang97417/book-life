@@ -93,6 +93,18 @@ try {
   r = await call("GET", "/api/save", null, token2);
   ok(r.json.save === null, "刪除後雲端為空");
 
+  // 1.5.0 登入錯誤講人話 + 無違禁詞
+  r = await call("POST", "/api/auth/login", { username: "沒註冊的人", password: "secret1" });
+  ok(r.status === 404 && r.json.error.includes("還沒註冊"), "未註冊帳號提示先註冊");
+  r = await call("POST", "/api/auth/login", { username: "云卿", password: "wrong-pass" });
+  ok(r.status === 401 && r.json.error.includes("密碼錯誤"), "密碼錯誤明確提示");
+  r = await call("POST", "/api/auth/register", { username: "云卿", password: "secret1" });
+  ok(r.status === 409 && r.json.error.includes("直接按"), "重複註冊提示直接登入");
+  const apiHealth = await (await fetch(base + "/api/health")).json();
+  ok(apiHealth.ok, "/api/health 也可喚醒檢查");
+  r = await call("POST", "/api/auth/register", { username: "幹話王", password: "abcd" });
+  ok(r.status === 200 && r.json.token, "帳號無違禁詞、4字密碼可註冊");
+
   console.log(`\nALL PASS (${passed} 項)`);
 } finally {
   proc.kill();
