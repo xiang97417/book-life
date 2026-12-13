@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>穿書人生｜互動對話角色扮演</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ══════════ 開局設定 ══════════ -->
+<section id="setup-screen" class="setup-screen">
+  <div class="setup-book">
+    <div class="setup-spine"></div>
+    <div class="setup-inner">
+      <div class="seal">穿書</div>
+      <h1 class="game-title">穿書人生</h1>
+      <p class="game-sub">你睜開眼，已經是書裡的人。<br>身份由你定，台詞由你說，命運由你改。</p>
+
+      <div id="continue-box" class="continue-box hidden">
+        <p>📖 發現上次的存檔：<strong id="continue-info"></strong></p>
+        <button id="btn-continue" class="btn btn-gold">繼續上次的故事</button>
+        <button id="btn-new-game" class="btn btn-ghost">捨棄存檔，重新穿書</button>
+      </div>
+
+      <form id="setup-form">
+        <h2 class="setup-h">一、選擇你穿越的書</h2>
+        <div id="era-cards" class="era-cards"></div>
+
+        <h2 class="setup-h">二、設定你的身份</h2>
+        <div class="form-grid">
+          <label>你的名字
+            <input id="f-name" type="text" maxlength="12" placeholder="例如：蘇云卿" required>
+          </label>
+          <label>年齡
+            <input id="f-age" type="number" min="10" max="90" value="25" required>
+          </label>
+          <label class="span2">身份背景（自己寫，或點下方範例）
+            <input id="f-background" type="text" maxlength="40" placeholder="例如：被退婚的侯府嫡女／剛接手家族企業的繼承人">
+          </label>
+          <div id="bg-presets" class="bg-presets span2"></div>
+          <label>你的勢力／公司／產業名稱
+            <input id="f-org" type="text" maxlength="20" placeholder="例如：星月商行">
+          </label>
+          <label>起始金錢（<span id="f-currency">兩銀子</span>）
+            <input id="f-money" type="number" min="0" max="99999999" step="100" value="5000">
+          </label>
+          <label class="span2">其他資產（選填，會寫進你的身份卡）
+            <input id="f-assets" type="text" maxlength="60" placeholder="例如：城南一間鋪子、一輛馬車、母親留下的玉佩">
+          </label>
+          <label>性格特質
+            <input id="f-personality" type="text" maxlength="60" placeholder="例如：冷靜、記仇、護短，嘴硬心軟">
+          </label>
+          <label>外貌特徵
+            <input id="f-appearance" type="text" maxlength="60" placeholder="例如：眉眼凌厲，常穿深色衣裳">
+          </label>
+          <label class="span2">你的目標／野心
+            <input id="f-goals" type="text" maxlength="80" placeholder="例如：奪回家族產業，讓害我的人付出代價">
+          </label>
+          <label class="span2">背景故事（原主經歷、恩怨、秘密……）
+            <textarea id="f-backstory" rows="3" maxlength="400" placeholder="例如：三年前被最信任的人背叛，失去一切。如今重生歸來，發誓要查清真相。"></textarea>
+          </label>
+        </div>
+
+        <h2 class="setup-h">三、設定世界背景（選填，之後隨時可改）</h2>
+        <div class="form-grid">
+          <label class="span2">這本書／世界的名字
+            <input id="f-world-name" type="text" maxlength="30" placeholder="例如：《侯門風雲》／我自創的世界">
+          </label>
+          <label class="span2">世界背景設定
+            <textarea id="f-world-background" rows="3" maxlength="400" placeholder="例如：大靖王朝末年，朝堂兩派相爭，江湖與廟堂暗通款曲；女子亦可經商入仕。"></textarea>
+          </label>
+        </div>
+        <p class="setup-note">💡 進遊戲後，右上角「✏️ 人設／背景」隨時可以改：你的身份、性格、錢、世界背景，連 NPC 的名字、性格、跟你的關係都能改，立刻生效。</p>
+
+        <button type="submit" class="btn btn-gold btn-big">✦ 睜開眼睛，進入書中 ✦</button>
+        <p class="setup-note">玩法：用自己的話輸入「行動」或「台詞」，遊戲絕不會替你說話。<br>文件可以閱讀、簽署、拒絕、談判；道具可以獲得與使用；生意可以討價還價。</p>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 遊戲主畫面 ══════════ -->
+<section id="game-screen" class="game-screen hidden">
+  <header class="topbar">
+    <div class="topbar-title">📖 穿書人生 <span id="tb-era" class="tb-era"></span></div>
+    <div class="topbar-actions">
+      <button id="btn-persona" class="btn btn-small btn-gold">✏️ 人設／背景</button>
+      <button id="btn-save" class="btn btn-small">💾 存檔</button>
+      <button id="btn-load" class="btn btn-small">📂 讀檔</button>
+      <button id="btn-help" class="btn btn-small">❓ 玩法</button>
+      <button id="btn-restart" class="btn btn-small btn-danger">↺ 重開</button>
+    </div>
+  </header>
+
+  <div class="stats-bar" id="stats-bar"></div>
+
+  <main class="layout">
+    <div class="story-col">
+      <div class="scene-head">
+        <div>
+          <div id="scene-location" class="scene-location"></div>
+          <div id="scene-time" class="scene-time"></div>
+        </div>
+        <div id="scene-npcs" class="scene-npcs"></div>
+      </div>
+      <div id="story-log" class="story-log" aria-live="polite"></div>
+
+      <div id="quick-chips" class="quick-chips"></div>
+
+      <div class="input-box">
+        <div class="mode-toggle" role="tablist" aria-label="輸入模式">
+          <button id="mode-act" class="mode-btn active" type="button">🎬 行動</button>
+          <button id="mode-say" class="mode-btn" type="button">💬 說話</button>
+        </div>
+        <textarea id="player-input" rows="2" placeholder="輸入你想做的事，例如：走向書桌，拿起那封信仔細看"></textarea>
+        <button id="btn-send" class="btn btn-gold btn-send" type="button">送出</button>
+      </div>
+      <p class="input-hint" id="input-hint">行動模式：描述你做什麼。切換「說話」則是逐字說出你的台詞，NPC 會直接回應你說的話。Enter 送出、Shift+Enter 換行。</p>
+    </div>
+
+    <aside class="side-col">
+      <div class="panel" id="panel-identity">
+        <h3>🪪 身份卡 <button type="button" id="btn-persona-side" class="panel-edit-btn">✏️ 改人設</button></h3>
+        <div id="identity-body"></div>
+      </div>
+      <div class="panel">
+        <h3>👥 人物關係 <span class="panel-hint">人設可改</span></h3>
+        <div id="npc-body"></div>
+      </div>
+      <div class="panel">
+        <h3>🎒 背包道具 <span class="panel-hint">點道具可使用</span></h3>
+        <div id="inventory-body"></div>
+      </div>
+      <div class="panel">
+        <h3>🗂️ 文件匣 <span class="panel-hint">點文件可閱讀</span></h3>
+        <div id="documents-body"></div>
+      </div>
+      <div class="panel">
+        <h3>🎯 劇情任務</h3>
+        <div id="quests-body"></div>
+      </div>
+    </aside>
+  </main>
+</section>
+
+<!-- ══════════ 文件閱讀（紙面 UI） ══════════ -->
+<div id="doc-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-backdrop" data-close-doc></div>
+  <div class="paper" id="doc-paper">
+    <button class="paper-close" data-close-doc aria-label="關閉">✕</button>
+    <div id="doc-content"></div>
+    <div id="doc-actions" class="doc-actions"></div>
+  </div>
+</div>
+
+<!-- ══════════ 人設／背景編輯器（隨時可改） ══════════ -->
+<div id="persona-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="人設與背景設定">
+  <div class="modal-backdrop" data-close-persona></div>
+  <div class="paper persona-paper">
+    <button class="paper-close" data-close-persona aria-label="關閉">✕</button>
+    <h2 class="persona-h">✏️ 人設／背景設定</h2>
+    <p class="persona-sub">隨時改、立刻生效：身份卡、NPC 對話、之後生成的文件都會用新設定。存檔會記住。</p>
+    <form id="persona-form">
+      <h3 class="persona-sec">🪪 我的身份</h3>
+      <div class="form-grid">
+        <label>名字<input id="p-name" type="text" maxlength="12"></label>
+        <label>年齡<input id="p-age" type="number" min="10" max="90"></label>
+        <label class="span2">身份背景<input id="p-background" type="text" maxlength="60" placeholder="例如：被退婚的侯府嫡女"></label>
+        <label>性格特質<input id="p-personality" type="text" maxlength="60" placeholder="例如：冷靜、記仇、護短"></label>
+        <label>外貌特徵<input id="p-appearance" type="text" maxlength="60" placeholder="例如：眉眼凌厲"></label>
+        <label class="span2">目標／野心<input id="p-goals" type="text" maxlength="80" placeholder="例如：奪回家族產業"></label>
+        <label class="span2">背景故事<textarea id="p-backstory" rows="3" maxlength="400" placeholder="原主經歷、恩怨、秘密……"></textarea></label>
+        <label>勢力／公司／產業<input id="p-org" type="text" maxlength="20"></label>
+        <label>目前金錢（<span id="p-currency"></span>）<input id="p-money" type="number" min="0" max="99999999" step="1"></label>
+        <label class="span2">其他資產<input id="p-assets" type="text" maxlength="80" placeholder="例如：城南一間鋪子、一輛馬車"></label>
+      </div>
+
+      <h3 class="persona-sec">🌍 世界背景</h3>
+      <div class="form-grid">
+        <label class="span2">這本書／世界的名字<input id="p-world-name" type="text" maxlength="30"></label>
+        <label class="span2">世界背景設定<textarea id="p-world-background" rows="3" maxlength="400" placeholder="時代、勢力格局、世界規則……"></textarea></label>
+      </div>
+
+      <h3 class="persona-sec">👥 NPC 人設</h3>
+      <div class="form-grid">
+        <label class="span2">選擇要改的人物
+          <select id="p-npc-select"></select>
+        </label>
+        <label>名字<input id="p-npc-name" type="text" maxlength="12"></label>
+        <label>身份／職業<input id="p-npc-role" type="text" maxlength="40" placeholder="例如：京城最大綢緞莊東家"></label>
+        <label>性格<input id="p-npc-personality" type="text" maxlength="40" placeholder="例如：溫柔、傲嬌、陰險"></label>
+        <label>與我的關係<input id="p-npc-relationship" type="text" maxlength="40" placeholder="例如：青梅竹馬／死對頭／未婚妻"></label>
+        <label>外貌特徵<input id="p-npc-appearance" type="text" maxlength="60"></label>
+        <label>他的目標<input id="p-npc-goals" type="text" maxlength="60"></label>
+        <label class="span2">他的秘密（打聽情報時會揭曉）<textarea id="p-npc-secret" rows="2" maxlength="200"></textarea></label>
+      </div>
+      <div class="persona-actions">
+        <button type="button" id="p-npc-reset" class="btn btn-ghost">↺ 這位 NPC 恢復原設定</button>
+        <button type="button" class="btn" data-close-persona>取消</button>
+        <button type="submit" class="btn btn-gold">✦ 套用新設定</button>
+      </div>
+      <p class="persona-note">小提示：換一位 NPC 繼續改，改完再按「套用」一次全部生效；NPC 改名後，文件匣裡他送來的文件也會跟著改名。</p>
+    </form>
+  </div>
+</div>
+
+<!-- ══════════ 說明 ══════════ -->
+<div id="help-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-backdrop" data-close-help></div>
+  <div class="paper help-paper">
+    <button class="paper-close" data-close-help aria-label="關閉">✕</button>
+    <h2>玩法說明</h2>
+    <div class="help-body">
+      <p><strong>你完全控制自己。</strong>切換「行動／說話」後自由輸入：行動描述你做什麼，說話則逐字是你說出口的台詞。遊戲永遠不會替你說話或做決定。</p>
+      <h4>可以這樣玩</h4>
+      <ul>
+        <li>移動：「前往市集」「去公司」「回房間休息」</li>
+        <li>交談：說話模式直接開口，或行動模式「問沈掌櫃最近的行情」</li>
+        <li>談生意：說話模式出價「這批貨我出八千，成交嗎？」數字會被讀懂；也可以在文件上按「談判」</li>
+        <li>文件：點右側文件匣閱讀，可簽署／拒絕／談判，簽了真的扣錢或入帳</li>
+        <li>道具：點背包道具使用，或輸入「使用玉佩」「把令牌給守衛看」</li>
+        <li>探索：「調查四周」「翻找書桌」可能找到道具、信件或觸發事件</li>
+        <li>經營：「打理生意」「工作」「修煉」推進時間並改變數值</li>
+        <li>送禮：「把玉佩送給林姑娘」提升好感</li>
+        <li>改人設：右上角「✏️ 人設／背景」隨時改你的身份、性格、目標、錢、世界背景，以及每位 NPC 的名字、性格與跟你的關係，立刻生效；也可以在說話時問 NPC「我們是什麼關係？」「你覺得我是怎樣的人？」</li>
+      </ul>
+      <h4>數值</h4>
+      <p>金錢、聲望、健康、精力與每位 NPC 的好感都會隨你的選擇改變。精力耗盡就休息；每過一天，簽好的合約會帶來被動收入，市況也會波動。</p>
+      <p class="help-note">本遊戲為規則型敘事引擎（無外部 AI），NPC 依你的關鍵字、金額與關係狀態回應。進度自動存於本機瀏覽器。</p>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

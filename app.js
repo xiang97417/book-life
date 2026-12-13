@@ -1,0 +1,1798 @@
+"use strict";
+/* ═══════════════════════════════════════════════════════════════════
+   《穿書人生》— 規則型互動敘事引擎（無外部 AI）
+   玩家自由輸入行動與台詞；引擎解析意圖關鍵字與金額，
+   以 NPC 狀態、關係、文件、道具、談判與事件系統回應。
+   永遠不替玩家說話：玩家台詞逐字呈現，旁白只描述結果。
+   ═══════════════════════════════════════════════════════════════════ */
+
+const PERIODS = ["清晨", "上午", "正午", "下午", "黃昏", "夜晚", "深夜"];
+
+/* ───────────────────────── 時代設定 ───────────────────────── */
+const ERAS = {
+  ancient: {
+    id: "ancient", icon: "🏮", name: "古風宮廷",
+    desc: "侯府深院、朝堂暗流。卷軸、令牌、玉佩，一紙婚約定生死。",
+    currency: "兩銀子", moneyDefault: 5000, orgDefault: "蘇家商行",
+    backgrounds: ["被退婚的侯府嫡女", "剛繼承家業的少東家", "隱姓埋名的前朝皇子", "醫術高超的江湖郎中", "被賣進侯府的丫鬟，實則身懷絕技"],
+    workVerb: "打理商行生意", restVerb: "回房歇息",
+    opening: "檀香混著藥香鑽進鼻尖。你睜開眼，頭頂是雕花拔步床的帳幔，窗外傳來更夫的梆子聲——你穿進了這本古風小說，成了書中人。原主的記憶如潮水湧來：這府裡的人，各懷心思；而你的命運，從這一刻起，由你自己改寫。",
+    locations: [
+      { id: "room", name: "你的閨房／書房", icon: "🛏️", desc: "妝台上放著銅鏡與幾封未拆的信，書架後似乎藏著什麼。", keywords: ["房間", "閨房", "書房", "臥房", "回房"] },
+      { id: "hall", name: "侯府正廳", icon: "🏛️", desc: "正廳莊嚴肅穆，太師椅上的人目光如炬，是談大事的地方。", keywords: ["正廳", "大廳", "侯府"] },
+      { id: "market", name: "京城市集", icon: "🏮", desc: "人聲鼎沸，綢緞莊、藥鋪、酒樓林立，消息與商機都在這裡流動。", keywords: ["市集", "街上", "京城", "商鋪", "市場"] },
+      { id: "garden", name: "後花園", icon: "🌸", desc: "假山流水，海棠正開。適合私下說話，也適合偶遇。", keywords: ["花園", "後花園", "園子"] },
+      { id: "temple", name: "城外古寺", icon: "🛕", desc: "鐘聲悠遠，香火鼎盛。求籤、避禍、見不得光的交易都在此地。", keywords: ["古寺", "寺廟", "城外", "寺"] },
+    ],
+    npcs: [
+      { id: "shen", name: "沈掌櫃", role: "京城最大綢緞莊東家", location: "market", personality: "精明", trust: 40, avatar: "沈",
+        greet: ["喲，貴客臨門。沈某這綢緞莊，什麼料子都有，就看您出什麼價。", "您來得正好，江南新到一批雲錦，京城獨一份。"],
+        secret: "沈掌櫃私下欠著賭坊一大筆銀子，急需周轉——這是壓價的好籌碼。" },
+      { id: "lin", name: "林姑娘", role: "太傅之女，你的青梅", location: "garden", personality: "溫婉", trust: 65, avatar: "林",
+        greet: ["你來了。海棠開得正好，我正想著要不要差人去請你。", "瞧你氣色好了些，我也就放心了。"],
+        secret: "林姑娘悄悄告訴你：太傅府收到一封彈劾侯府的奏摺，風聲很緊。" },
+      { id: "hou", name: "老侯爺", role: "侯府之主，威嚴深沉", location: "hall", personality: "威嚴", trust: 45, avatar: "侯",
+        greet: ["坐吧。府裡的事，你也該學著擔起來了。", "有話直說，老夫不喜歡繞彎子。"],
+        secret: "老侯爺書房暗格裡藏著先帝密詔，知道的人不超過三個。" },
+      { id: "guard", name: "趙侍衛", role: "侯府侍衛統領", location: "hall", personality: "忠直", trust: 55, avatar: "趙",
+        greet: ["屬下在。有什麼吩咐，儘管說。", "這幾日府外有生面孔徘徊，屬下已加派人手。"],
+        secret: "趙侍衛說，昨夜有人翻牆進了西院，腳印往庫房方向去。" },
+      { id: "doctor", name: "白大夫", role: "妙手回春的郎中", location: "temple", personality: "淡泊", trust: 50, avatar: "白",
+        greet: ["施主面色尚可。來求籤，還是來求藥？", "寺裡清靜，正適合養心。"],
+        secret: "白大夫透露，城中正在悄悄收購藥材，怕是要有疫病或戰事。" },
+    ],
+    startItems: ["jade", "scroll"],
+    items: {
+      jade: { name: "母親留下的玉佩", icon: "🟢", desc: "溫潤通透，刻著一個「蘇」字。亮出它，能證明身份。", effect: "rep", value: 6, useText: "你亮出玉佩，在場的人神色一凜——這是蘇家嫡系的信物，沒人敢再輕慢你。" },
+      scroll: { name: "無名卷軸", icon: "📜", desc: "原主藏在枕下的卷軸，記載著一套吐納心法。", effect: "health", value: 15, useText: "你展開卷軸，依心法調息。氣息漸穩，連日來的疲憊與病氣散去大半。" },
+      token: { name: "侯府令牌", icon: "🪙", desc: "持此令牌，可自由出入侯府各院，調動家丁。", effect: "rep", value: 8, useText: "你出示令牌，守衛立刻躬身讓路，家丁們齊聲應諾。" },
+      herb: { name: "上等靈芝", icon: "🍄", desc: "白大夫珍藏的藥材，療傷補氣皆宜，也能賣個好價。", effect: "health", value: 25, useText: "你煎服靈芝，藥力化開，四肢百骸暖洋洋的，精神大振。" },
+      silver: { name: "銀票一疊", icon: "🧾", desc: "京城錢莊的銀票，見票即兌。", effect: "money", value: 1000, useText: "你到錢莊兌了銀票，銀子落袋，心裡踏實了許多。" },
+      letter_item: { name: "密信", icon: "✉️", desc: "火漆封口，字跡潦草，似乎寫得很急。", effect: "secret", value: 0, useText: "你拆開密信，越看心跳越快——信裡的內容，足以改變眼下的局勢。" },
+      wine: { name: "女兒紅一罈", icon: "🍶", desc: "埋了十八年的好酒，送人談事的利器。", effect: "gift", value: 12, useText: "你斟了一杯女兒紅，酒香四溢，氣氛頓時鬆快下來。" },
+    },
+    docs: [
+      { type: "合約", title: "綢緞供貨契約", from: "沈掌櫃", npc: "shen", deal: "income", base: 3000,
+        body: "茲因京城綢緞行情看漲，沈記綢緞莊願與{org}訂立供貨契約：由{org}每月供應上等絲綢五十匹，沈記按約付款，逾期雙倍賠償。雙方各執一份，立此為據。",
+        terms: ["每月供應絲綢五十匹", "貨到三日內結清款項", "逾期賠償雙倍違約金", "契約為期一年"] },
+      { type: "婚書", title: "退婚文書", from: "老侯爺", npc: "hou", deal: "none", base: 0,
+        body: "奉天承運，兩家婚約本為秦晉之好，奈何緣分淺薄。今由侯府出面，退還庚帖，互不相欠。{player}若在此文書上落印，從此婚嫁自由，與對方再無瓜葛。",
+        terms: ["退還庚帖與聘禮", "從此婚嫁互不干涉", "不得對外宣揚有損名聲之言"] },
+      { type: "書信", title: "林姑娘的信", from: "林姑娘", npc: "lin", deal: "none", base: 0,
+        body: "展信安。近日府中風聲鶴唳，家父夜夜難眠。我寫這封信，只想提醒你：三日後的賞花宴，怕是有人要當眾給你難堪。你若信我，便提前做些準備。——林字",
+        terms: ["賞花宴在三日後", "有人預謀當眾發難", "提前準備，勿落人口實"] },
+      { type: "地契", title: "城南鋪子地契", from: "沈掌櫃", npc: "shen", deal: "expense", base: 4500,
+        body: "城南十字街口鋪面一間，前店後院，客流如織。原主急需周轉，願低價轉讓予{player}。簽字畫押後，地契即歸買方所有，官府備案，童叟無欺。",
+        terms: ["鋪面連同後院一併轉讓", "簽約即付清全款", "原租戶租約至年底"] },
+    ],
+    events: [
+      { title: "市集傳聞", text: "市集上都在傳：江南絲價又漲了三成，手裡有貨的人笑得合不攏嘴。", effect: "market_up" },
+      { title: "夜半異響", text: "深夜，屋頂傳來極輕的腳步聲，轉瞬即逝。有人在盯著這座府邸。", effect: "tension" },
+      { title: "貴人相助", text: "一位素不相識的老者攔住你，說你面相貴不可言，硬塞給你一包東西便揚長而去。", effect: "gift_item" },
+      { title: "朝堂風聲", text: "茶樓裡的說書人壓低聲音：朝中兩派鬥得正凶，站錯隊的人，怕是要倒霉。", effect: "rep_risk" },
+    ],
+  },
+
+  modern: {
+    id: "modern", icon: "🌆", name: "現代都市",
+    desc: "高樓、手機、鑰匙與合同。重生回十年前，這一世換你贏。",
+    currency: "元", moneyDefault: 50000, orgDefault: "星月工作室",
+    backgrounds: ["重生回十年前的大學生", "被裁員後決定創業的工程師", "剛繼承一間小公司的年輕老闆", "隱藏身份的豪門千金", "手握未來記憶的普通上班族"],
+    workVerb: "處理工作室的業務", restVerb: "回家休息",
+    opening: "手機鬧鈴響起，你猛地坐起。牆上的日曆停在十年前——你真的回來了。那些錯過的機會、辜負的人、沒說出口的話，這一世，你全都要改寫。窗外城市剛醒，屬於你的時代，才正要開始。",
+    locations: [
+      { id: "home", name: "你的出租屋／公寓", icon: "🏠", desc: "不大但溫馨，桌上堆著計劃書和沒喝完的咖啡。", keywords: ["家", "公寓", "出租屋", "房間", "回家"] },
+      { id: "office", name: "公司辦公室", icon: "🏢", desc: "落地窗外是整座城市。會議室裡，合作方已經在等你。", keywords: ["公司", "辦公室", "工作室"] },
+      { id: "cafe", name: "街角咖啡館", icon: "☕", desc: "適合談事情的地方，靠窗的位置總是有人在談夢想。", keywords: ["咖啡館", "咖啡店", "咖啡"] },
+      { id: "mall", name: "市中心商場", icon: "🛍️", desc: "人潮與商機的中心，新品牌都在這裡搶位置。", keywords: ["商場", "市中心", "購物"] },
+      { id: "campus", name: "大學校園", icon: "🎓", desc: "梧桐道、圖書館，還有那個你曾經錯過的人。", keywords: ["校園", "大學", "學校", "圖書館"] },
+    ],
+    npcs: [
+      { id: "investor", name: "陳總", role: "天使投資人，眼光毒辣", location: "office", personality: "精明", trust: 40, avatar: "陳",
+        greet: ["你的計劃書我看了。有點意思，說說你打算怎麼賺錢。", "我時間不多，給你十分鐘說服我。"],
+        secret: "陳總最近投資失利，急需一個能快速回本的項目證明自己。" },
+      { id: "partner", name: "阿凱", role: "你的合夥人兼死黨", location: "office", personality: "熱血", trust: 70, avatar: "凱",
+        greet: ["你可算來了！剛才那通電話，差點把我嚇死。", "咱們這攤子，你說怎麼幹，我就怎麼幹。"],
+        secret: "阿凱悄悄把自己的積蓄都投進了公司，嘴上從來不說。" },
+      { id: "crush", name: "小芸", role: "你前世錯過的那個人", location: "campus", personality: "溫婉", trust: 55, avatar: "芸",
+        greet: ["好久不見……你最近好像變了個人似的。", "你怎麼來學校了？找我有事嗎？"],
+        secret: "小芸其實一直留著你高中時送她的那支鋼筆。" },
+      { id: "rival", name: "趙經理", role: "競爭對手公司的經理", location: "mall", personality: "陰險", trust: 25, avatar: "趙",
+        greet: ["喲，這不是大名鼎鼎的創業新星嗎？市場可不好混啊。", "聽說你們資金鏈快斷了？需要幫忙，開口啊。"],
+        secret: "趙經理正在挖你的核心員工，開價是雙倍薪水。" },
+      { id: "landlord", name: "王阿姨", role: "房東，刀子嘴豆腐心", location: "home", personality: "熱心", trust: 60, avatar: "王",
+        greet: ["哎喲，又熬夜了吧？年輕人要注意身體。", "房租不急，你先把事業做起來。"],
+        secret: "王阿姨名下其實有十幾套房，是隱形富婆。" },
+    ],
+    startItems: ["phone", "key"],
+    items: {
+      phone: { name: "手機", icon: "📱", desc: "存著所有聯絡人與未來十年的記憶備忘錄。", effect: "contact", value: 6, useText: "你翻開手機備忘錄，未來十年的風口與機會，一條條列在眼前。" },
+      key: { name: "公寓鑰匙", icon: "🔑", desc: "出租屋的鑰匙，也是你重生人生的起點。", effect: "energy", value: 15, useText: "你回到公寓，鎖上門，難得地放鬆下來，補了個好覺。" },
+      contract_file: { name: "合作意向書", icon: "📄", desc: "一家大公司拋來的橄欖枝，條款需要細看。", effect: "secret", value: 0, useText: "你逐條讀完意向書，發現了一個對你極為有利的隱藏條款。" },
+      coffee_card: { name: "咖啡館儲值卡", icon: "☕", desc: "請人喝咖啡談事情，氣氛先贏一半。", effect: "gift", value: 10, useText: "你請對方喝了杯手沖，話題一下子熱絡起來。" },
+      lottery: { name: "一張彩票", icon: "🎟️", desc: "憑著前世記憶買的號碼……應該沒記錯吧？", effect: "money", value: 8000, useText: "開獎了！你盯著號碼看了三遍——真的中了！" },
+      usb: { name: "加密隨身碟", icon: "💾", desc: "裡面存著關鍵資料，密碼只有你知道。", effect: "rep", value: 8, useText: "你打開隨身碟，關鍵證據一應俱全，談判桌上你佔盡上風。" },
+    },
+    docs: [
+      { type: "合約", title: "天使投資協議", from: "陳總", npc: "investor", deal: "income", base: 200000,
+        body: "甲方（陳總）願向{org}注入天使投資，換取相應股權。乙方（{player}）承諾資金專款專用，並按季度披露財務狀況。雙方本著互利共贏原則，簽署本協議。",
+        terms: ["投資款簽約後三日內到帳", "投資人占股比例依金額議定", "創始人保留經營決策權", "季度財務披露"] },
+      { type: "合約", title: "商場店面租賃合同", from: "趙經理", npc: "rival", deal: "expense", base: 60000,
+        body: "市中心商場黃金鋪位，租期三年。甲方（商場方）要求乙方（{player}）一次性付清首年租金及保證金。位置雖好，條款卻不算厚道，簽之前最好再談談。",
+        terms: ["首年租金一次付清", "保證金兩個月租金", "租期三年，第三年租金上浮一成"] },
+      { type: "書信", title: "小芸的訊息", from: "小芸", npc: "crush", deal: "none", base: 0,
+        body: "「最近你好像很忙，但整個人都在發光。週末校慶，你會回來嗎？有些話，我想當面跟你說。」——訊息停在這裡，輸入框的光標一閃一閃。",
+        terms: ["週末校慶邀約", "她有話想當面說"] },
+      { type: "文件", title: "競業調查報告", from: "阿凱", npc: "partner", deal: "none", base: 0,
+        body: "阿凱連夜整理的報告：競爭對手正在大肆挖人，並準備在下月推出與我們高度相似的產品。報告最後寫著：「先下手為強，咱們得提前發布。」",
+        terms: ["對手下月推出相似產品", "核心員工被挖角中", "建議提前發布搶佔市場"] },
+    ],
+    events: [
+      { title: "熱搜風向", text: "社交平台上，一個新話題正在爆火——正是你提前佈局的領域。", effect: "market_up" },
+      { title: "挖角危機", text: "阿凱臉色凝重地告訴你：團隊裡有人收到了對手公司的邀約信。", effect: "tension" },
+      { title: "意外之喜", text: "一位老客戶主動找上門，說用了你的產品後想長期合作，還帶了伴手禮。", effect: "gift_item" },
+      { title: "輿論風波", text: "網上出現一篇質疑你公司的文章，轉發量正在攀升。", effect: "rep_risk" },
+    ],
+  },
+
+  business: {
+    id: "business", icon: "💼", name: "商戰豪門",
+    desc: "董事會、併購案、對賭協議。簽字之前，先想清楚代價。",
+    currency: "萬元", moneyDefault: 800, orgDefault: "星月集團",
+    backgrounds: ["剛接手家族集團的繼承人", "白手起家的商界新貴", "被逐出董事會後捲土重來的創始人", "隱藏實力的豪門贅婿／千金", "華爾街歸來的併購專家"],
+    workVerb: "主持集團業務", restVerb: "回別墅休息",
+    opening: "董事會的大門在你身後合上。長桌兩側，股東們的目光像刀子一樣落在你身上——這本商戰小說裡，你是剛被推上風口浪尖的繼承人。公司的股價、家族的顏面、對手的陰謀，全壓在你一個人肩上。而你，偏偏不打算認輸。",
+    locations: [
+      { id: "board", name: "集團董事會會議室", icon: "🏢", desc: "長桌、投影、股東們審視的目光。重大決策都在這裡誕生。", keywords: ["董事會", "會議室", "公司", "集團"] },
+      { id: "office2", name: "你的總裁辦公室", icon: "🖥️", desc: "頂層落地窗俯瞰全城，桌上堆著待簽的文件。", keywords: ["辦公室", "總裁室"] },
+      { id: "club", name: "私人會所", icon: "🥂", desc: "真正的交易往往不在會議室，而在這裡的酒杯之間。", keywords: ["會所", "酒會", "宴會"] },
+      { id: "villa", name: "家族別墅", icon: "🏡", desc: "表面是家，實則是另一個戰場。家宴上的每句話都有深意。", keywords: ["別墅", "家裡", "回家", "老宅"] },
+      { id: "bank", name: "銀行貴賓廳", icon: "🏦", desc: "貸款、授信、併購融資——錢從這裡來，也從這裡被卡住。", keywords: ["銀行", "融資"] },
+    ],
+    npcs: [
+      { id: "uncle", name: "二叔", role: "集團副董事長，野心勃勃", location: "board", personality: "陰險", trust: 30, avatar: "叔",
+        greet: ["年輕人，董事會不是兒戲。你那套方案，股東們可不買帳。", "侄兒啊，二叔也是為集團好，你別多心。"],
+        secret: "二叔私下與對手集團接觸，準備在股東大會上發難。" },
+      { id: "secretary", name: "林秘書", role: "你的首席秘書，忠誠幹練", location: "office2", personality: "忠直", trust: 75, avatar: "林",
+        greet: ["總裁，今天的行程和待簽文件都整理好了。", "您放心，董事會那邊的動向，我一直盯著。"],
+        secret: "林秘書查到財務部有一筆去向不明的款項，經手人是二叔的心腹。" },
+      { id: "banker", name: "周行長", role: "銀行行長，掌握融資命脈", location: "bank", personality: "精明", trust: 45, avatar: "周",
+        greet: ["貴集團的授信額度，我們需要重新評估。", "貸款的事，好說——就看貴集團拿什麼做擔保。"],
+        secret: "周行長的兒子在海外闖了禍，急需一筆錢擺平，誰幫他，誰就是恩人。" },
+      { id: "rivalceo", name: "顧總", role: "對手集團總裁，棋逢敵手", location: "club", personality: "強勢", trust: 35, avatar: "顧",
+        greet: ["久仰。聽說貴集團最近不太平？需要幫忙，顧某義不容辭——當然，有條件。", "商場如戰場，你我之間，遲早有一戰。"],
+        secret: "顧總的集團現金流緊張，他比表面看起來更需要這次合作。" },
+      { id: "grandma", name: "老夫人", role: "家族定海神針", location: "villa", personality: "威嚴", trust: 60, avatar: "祖",
+        greet: ["孩子，坐。集團的事我都聽說了，你打算怎麼辦？", "這個家，遲早是你的。別讓我失望。"],
+        secret: "老夫人手裡握著集團 15% 的股份，遺囑還沒定。" },
+    ],
+    startItems: ["seal", "report"],
+    items: {
+      seal: { name: "集團公章", icon: "🔴", desc: "蓋下去就是法律效力。權力的象徵，也是責任。", effect: "rep", value: 8, useText: "你取出公章，穩穩蓋下。文件即刻生效，在場的人都屏住了呼吸。" },
+      report: { name: "財務審計報告", icon: "📊", desc: "林秘書整理的報告，數字裡藏著貓膩。", effect: "secret", value: 0, useText: "你翻完審計報告，冷笑一聲——那筆不明款項的去向，終於對上了。" },
+      shares: { name: "股份轉讓書", icon: "📈", desc: "小股東願意出售的股份，拿下它，話語權大增。", effect: "rep", value: 12, useText: "你完成股份收購，董事會裡的天平，悄悄向你傾斜。" },
+      wine2: { name: "珍藏紅酒", icon: "🍷", desc: "會所談事的敲門磚，年份極好。", effect: "gift", value: 10, useText: "你開了那瓶珍藏紅酒，酒香裡，僵局開始鬆動。" },
+      cash: { name: "海外帳戶憑證", icon: "💳", desc: "原主留下的後手，關鍵時刻能救命。", effect: "money", value: 200, useText: "你啟動海外帳戶，資金及時到帳，現金流危機暫時解除。" },
+      evidence: { name: "錄音筆", icon: "🎙️", desc: "錄下了不該被聽見的對話。", effect: "secret", value: 0, useText: "你按下播放鍵，對話清晰可聞——這是足以翻盤的證據。" },
+    },
+    docs: [
+      { type: "合約", title: "併購意向書", from: "顧總", npc: "rivalceo", deal: "expense", base: 500,
+        body: "顧氏集團願出售旗下物流子公司予{org}，作價依談判議定。該子公司握有全城三成配送網絡，拿下它，{org}的版圖將完整一倍。對方要求簽約後一週內付清。",
+        terms: ["收購物流子公司全部股權", "簽約一週內付清款項", "原管理團隊保留一年"] },
+      { type: "合約", title: "銀行授信協議", from: "周行長", npc: "banker", deal: "income", base: 600,
+        body: "銀行同意向{org}提供授信額度，利率依信用評級浮動。協議簽署後，資金將分批到帳，專用於集團業務擴張。周行長在條款裡留了些彈性——就看你怎麼談。",
+        terms: ["授信額度分批到帳", "利率可談判", "需提供資產擔保"] },
+      { type: "文件", title: "董事會罷免提案", from: "二叔", npc: "uncle", deal: "none", base: 0,
+        body: "提案以「經營不善、股價下跌」為由，要求罷免{player}的總裁職務，由副董事長暫代。落款處已有三位股東簽名——這是一封戰書。",
+        terms: ["三位股東已聯署", "股東大會下週召開", "需要爭取更多股東支持"] },
+      { type: "書信", title: "老夫人的家書", from: "老夫人", npc: "grandma", deal: "none", base: 0,
+        body: "孩子：集團是我和你爺爺一磚一瓦建起來的。誰真心為它好，我看得出來。遺囑的事，我還沒定——你先做出成績給我看。家宴那天，早點回來。",
+        terms: ["遺囑尚未確定", "家宴是關鍵場合", "成績決定繼承權"] },
+    ],
+    events: [
+      { title: "股價異動", text: "開盤半小時，集團股價突然拉升，分析師紛紛上調評級。", effect: "market_up" },
+      { title: "媒體爆料", text: "財經媒體刊出「集團內鬥」專題，公關部電話被打爆。", effect: "rep_risk" },
+      { title: "神秘買家", text: "二級市場上有人悄悄吸籌集團股票，來路不明。", effect: "tension" },
+      { title: "老客戶續約", text: "最大的客戶主動續約三年，還送來一面錦旗。", effect: "gift_item" },
+    ],
+  },
+
+  wuxia: {
+    id: "wuxia", icon: "⚔️", name: "江湖武俠",
+    desc: "快意恩仇、秘籍寶劍。江湖路遠，俠骨柔情。",
+    currency: "兩銀子", moneyDefault: 800, orgDefault: "無名門派",
+    backgrounds: ["被滅門後隱姓埋名的少俠", "初出茅廬的門派弟子", "退隱江湖的絕世高手", "妙手空空的俠盜", "懸壺濟世的江湖神醫"],
+    workVerb: "行俠仗義、接鏢護送", restVerb: "回客棧打坐休息",
+    opening: "雨打芭蕉，你在破廟中醒來，手邊是一柄舊劍，懷裡揣著半張藏寶圖。你穿進了這本武俠小說——江湖正值多事之秋，各派爭奪武林盟主之位，而你的名字，注定要被寫進傳奇裡。至於是正是邪，你說了算。",
+    locations: [
+      { id: "inn", name: "悅來客棧", icon: "🏮", desc: "江湖消息的集散地，說書人正講到精彩處。", keywords: ["客棧", "酒樓", "悅來"] },
+      { id: "sect", name: "山門石階", icon: "⛰️", desc: "雲霧繚繞，鐘聲悠揚。各派弟子在此切磋論道。", keywords: ["山門", "門派", "山上"] },
+      { id: "town", name: "江南小鎮", icon: "🌉", desc: "小橋流水，市集熱鬧，藥鋪與鐵匠鋪比鄰而居。", keywords: ["小鎮", "鎮上", "江南", "市集"] },
+      { id: "forest", name: "城外竹林", icon: "🎋", desc: "竹影婆娑，適合練功，也適合埋伏。", keywords: ["竹林", "林子", "城外"] },
+      { id: "dock", name: "江邊碼頭", icon: "⛵", desc: "商船往來，鏢局在此招人護送貨物。", keywords: ["碼頭", "江邊", "渡口"] },
+    ],
+    npcs: [
+      { id: "swordsman", name: "白衣劍客", role: "行蹤成謎的絕世劍客", location: "forest", personality: "淡泊", trust: 40, avatar: "劍",
+        greet: ["你的劍，拿得不穩。心不穩，劍就不穩。", "竹林清靜，閣下是來練功，還是來找人？"],
+        secret: "白衣劍客正是二十年前失蹤的武林盟主，他在等一個傳人。" },
+      { id: "innkeeper", name: "掌櫃娘子", role: "悅來客棧掌櫃，消息靈通", location: "inn", personality: "熱心", trust: 55, avatar: "掌",
+        greet: ["客官裡邊請！打尖還是住店？江湖上的事，問我準沒錯。", "喲，又是你。最近江湖不太平，你可小心些。"],
+        secret: "掌櫃娘子曾是唐門弟子，暗器功夫深藏不露。" },
+      { id: "senior", name: "大師兄", role: "門派大師兄，表面溫厚", location: "sect", personality: "陰險", trust: 45, avatar: "兄",
+        greet: ["師弟／師妹回來了？師父正念叨你呢。", "武林大會在即，咱們門派可不能丟臉。"],
+        secret: "大師兄暗中勾結魔教，滅門慘案與他有關。" },
+      { id: "healer", name: "小醫仙", role: "藥王谷傳人", location: "town", personality: "溫婉", trust: 60, avatar: "醫",
+        greet: ["你臉色不好，是不是又受傷了？伸手，我把把脈。", "藥鋪新到了雪蓮，你要不要看看？"],
+        secret: "小醫仙在研製能解百毒的藥丸，只差一味藥引。" },
+      { id: "escort", name: "鏢頭老鄭", role: "威遠鏢局總鏢頭", location: "dock", personality: "忠直", trust: 50, avatar: "鄭",
+        greet: ["少俠身手不錯。我們鏢局正缺人手，護一趟鏢，酬金好說。", "這趟鏢不簡單，路上怕有埋伏。"],
+        secret: "這趟鏢押送的不是貨物，而是一封能顛覆武林的密信。" },
+    ],
+    startItems: ["sword", "map"],
+    items: {
+      sword: { name: "舊劍「聽雨」", icon: "🗡️", desc: "劍身有細紋，拔劍時如雨落竹林。", effect: "rep", value: 7, useText: "你拔劍挽了個劍花，劍光如雨，在場的人無不側目。" },
+      map: { name: "半張藏寶圖", icon: "🗺️", desc: "只剩一半，另一半不知流落何方。", effect: "secret", value: 0, useText: "你對著光看藏寶圖，隱約辨認出一個地名——那是下一個線索。" },
+      manual: { name: "武功秘籍", icon: "📕", desc: "江湖人人爭奪的絕世武學。", effect: "health", value: 20, useText: "你研讀秘籍，內力運轉豁然開朗，功力大進。" },
+      pill: { name: "九轉還魂丹", icon: "💊", desc: "小醫仙親手煉製，療傷聖藥。", effect: "health", value: 35, useText: "你服下丹藥，傷勢以肉眼可見的速度好轉。" },
+      silver2: { name: "銀票", icon: "🧾", desc: "護鏢得來的酬金。", effect: "money", value: 500, useText: "你兌了銀票，盤纏充足，江湖路好走許多。" },
+      wine3: { name: "陳年花雕", icon: "🍶", desc: "掌櫃娘子的珍藏，江湖兒女的最愛。", effect: "gift", value: 12, useText: "你拍開酒封，酒香四溢，豪氣頓生。" },
+    },
+    docs: [
+      { type: "合約", title: "護鏢契約", from: "鏢頭老鄭", npc: "escort", deal: "income", base: 600,
+        body: "威遠鏢局聘請{player}護送貨物至江南，酬金依約支付。途中若遇劫鏢，需全力護衛；貨物完好送達，另有重謝。江湖規矩，立字為據。",
+        terms: ["護送貨物至江南", "送達後結清酬金", "貨損需賠償三成"] },
+      { type: "書信", title: "神秘挑戰書", from: "白衣劍客", npc: "swordsman", deal: "none", base: 0,
+        body: "三日後，竹林深處。你的劍若能接我十招，我便告訴你當年滅門案的真相。來與不來，你自己決定。——無名",
+        terms: ["三日後竹林赴約", "接下十招得知真相"] },
+      { type: "文件", title: "武林大會請柬", from: "大師兄", npc: "senior", deal: "none", base: 0,
+        body: "武林大會將於下月在泰山召開，各派共推盟主。{org}受邀出席，{player}可代表門派參戰。請柬燙金，落款是武林盟的印信。",
+        terms: ["下月泰山武林大會", "可代表門派參戰", "勝者有望角逐盟主"] },
+      { type: "合約", title: "藥材採購約", from: "小醫仙", npc: "healer", deal: "expense", base: 400,
+        body: "藥王谷需採購一批珍稀藥材，小醫仙願與{player}合資：你出銀兩，她出藥方，製成的丹藥售出後利潤平分。白紙黑字，童叟無欺。",
+        terms: ["合資採購藥材", "丹藥利潤平分", "藥方歸藥王谷所有"] },
+    ],
+    events: [
+      { title: "江湖傳聞", text: "說書人拍案驚堂：魔教教主出關了，江湖怕是要變天。", effect: "tension" },
+      { title: "行俠仗義", text: "你順手救下被惡霸欺負的老人，圍觀百姓紛紛叫好。", effect: "rep_up" },
+      { title: "奇遇", text: "山崖邊，你發現一株罕見的藥草，旁邊還有一本被遺忘的劍譜殘頁。", effect: "gift_item" },
+      { title: "懸賞令", text: "城門口貼出懸賞：緝拿採花大盜，賞銀豐厚。", effect: "market_up" },
+    ],
+  },
+};
+
+/* ───────────────────────── 工具 ───────────────────────── */
+function mulberry(seed) {
+return function () {
+seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+}
+function fmt(n) { return Math.round(n).toLocaleString("zh-Hant");}
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v));}
+
+/* 解析玩家輸入中的金額：支援 8000、8千、八千、3萬、3.5萬、兩萬五 */
+function parseAmount(text) {
+if (!text) return null;
+const cn = { "零":0,"一":1,"二":2,"兩":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9};
+let m = text.match(/(\d+(?:\.\d+)?)\s*(萬|万|千|百)?/);
+if (m) {
+let v = parseFloat(m[1]);
+if (m[2] === "萬" || m[2] === "万") v *= 10000;
+else if (m[2] === "千") v *= 1000;
+else if (m[2] === "百") v *= 100;
+if (v > 0) return Math.round(v);
+}
+// 中文數字：三百五十萬、一千二百、八千、兩萬五 等
+m = text.match(/[零一二兩三四五六七八九十百千萬億]+/);
+if (m && /[十百千萬億]/.test(m[0])) {
+const units = { "十": 10, "百": 100, "千": 1000 };
+let total = 0, section = 0, num = 0, seen = false;
+for (const ch of m[0]) {
+if (cn[ch] != null) { num = cn[ch]; seen = true; }
+else if (units[ch]) { section += (num || 1) * units[ch]; num = 0; seen = true; }
+else if (ch === "萬") { total += (section + num) * 10000; section = 0; num = 0; seen = true; }
+else if (ch === "億") { total += (section + num) * 100000000; section = 0; num = 0; seen = true; }
+}
+const v = total + section + num;
+if (seen && v > 0) return v;
+}
+return null;
+}
+
+/* ───────────────────────── 人設／背景（隨時可改） ─────────────────────────
+   玩家與世界的人設存在 state.player / state.world；
+   NPC 人設以「覆寫層」存在 state.npcPersonas[id]，npcDef() 合併原設定與覆寫，
+   因此改名、性格、關係、秘密會立刻反映在對話、文件與介面上，並隨存檔保存。 */
+const DEFAULT_RELATIONSHIPS = {
+  shen: "生意往來的合作對象", lin: "青梅竹馬", hou: "府中長輩", guard: "忠心護衛", doctor: "相熟的大夫",
+  investor: "潛在投資人", partner: "合夥人兼死黨", crush: "前世錯過的人", rival: "競爭對手", landlord: "房東",
+  uncle: "野心勃勃的叔父", secretary: "首席秘書", banker: "掌握融資的銀行行長", rivalceo: "棋逢敵手的對手", grandma: "家族長輩",
+  swordsman: "行蹤成謎的前輩", innkeeper: "消息靈通的相識", senior: "同門大師兄", healer: "相熟的醫者", escort: "鏢局總鏢頭",
+};
+function cleanText(v, max) { return String(v == null ? "" : v).trim().slice(0, max || 200); }
+
+/* 舊存檔遷移：補上人設欄位，保證任何版本存檔都能載入 */
+function migrateState(state) {
+  if (!state || !state.player) return state;
+  const era = ERAS[state.eraId] || ERAS.ancient;
+  const p = state.player;
+  if (p.personality == null) p.personality = "";
+  if (p.appearance == null) p.appearance = "";
+  if (p.goals == null) p.goals = "";
+  if (p.backstory == null) p.backstory = "";
+  if (!state.world || typeof state.world !== "object") state.world = {};
+  if (!state.world.name) state.world.name = era.name;
+  if (state.world.background == null) state.world.background = era.desc;
+  if (!state.npcPersonas || typeof state.npcPersonas !== "object") state.npcPersonas = {};
+  if (!state.flags) state.flags = {};
+  state.version = 2;
+  return state;
+}
+
+/* 套用人設編輯（編輯器與測試共用）。edit = { player:{...}, world:{...}, npcs:{ id:{...} } }
+   只更新有提供的欄位；NPC 改名會同步文件來源，秘密改了會重新變成可打聽。 */
+function applyPersonaEdit(state, edit) {
+  migrateState(state);
+  edit = edit || {};
+  const era = eraOf(state);
+  const changes = [];
+  if (edit.player) {
+    const p = state.player, e = edit.player;
+    if (e.name != null && cleanText(e.name, 12)) { if (cleanText(e.name, 12) !== p.name) changes.push(`你的名字改為「${cleanText(e.name, 12)}」`); p.name = cleanText(e.name, 12); }
+    if (e.age != null && isFinite(Number(e.age))) p.age = clamp(Math.round(Number(e.age)), 10, 90);
+    ["background", "personality", "appearance", "goals", "org", "assets"].forEach(k => {
+      if (e[k] != null) p[k] = cleanText(e[k], k === "background" || k === "goals" || k === "assets" ? 120 : 80);
+    });
+    if (e.backstory != null) p.backstory = cleanText(e.backstory, 400);
+    if (!p.background) p.background = "身份成謎的穿越者";
+    if (!p.org) p.org = era.orgDefault;
+    if (e.money != null && isFinite(Number(e.money))) {
+      const m = Math.max(0, Math.round(Number(e.money)));
+      if (m !== p.money) changes.push(`你的金錢改為 ${fmt(m)} ${era.currency}`);
+      p.money = m;
+    }
+    if (e.companyValue != null && isFinite(Number(e.companyValue))) p.companyValue = Math.max(0, Math.round(Number(e.companyValue)));
+  }
+  if (edit.world) {
+    if (edit.world.name != null && cleanText(edit.world.name, 30)) state.world.name = cleanText(edit.world.name, 30);
+    if (edit.world.background != null) state.world.background = cleanText(edit.world.background, 400);
+  }
+  if (edit.npcs) {
+    Object.keys(edit.npcs).forEach(id => {
+      const base = era.npcs.find(n => n.id === id);
+      if (!base) return;
+      const e = edit.npcs[id] || {};
+      if (e.reset) { delete state.npcPersonas[id]; changes.push(`${base.name}恢復原設定`); return; }
+      const before = npcDef(state, id);
+      const ov = Object.assign({}, state.npcPersonas[id]);
+      ["name", "role", "personality", "relationship", "appearance", "goals"].forEach(k => {
+        if (e[k] != null) ov[k] = cleanText(e[k], k === "name" ? 12 : 80);
+      });
+      if (e.secret != null) ov.secret = cleanText(e.secret, 200);
+      if (!ov.name) delete ov.name;
+      state.npcPersonas[id] = ov;
+      const after = npcDef(state, id);
+      if (after.name !== before.name) {
+        changes.push(`「${before.name}」改名為「${after.name}」`);
+        state.documents.forEach(d => { if (d.npcId === id) d.from = after.name; });
+      }
+      if (e.secret != null && after.secret !== before.secret) delete state.flags["secret_" + id];
+      if (e.relationship != null && after.relationship !== before.relationship)
+        changes.push(`你與${after.name}的關係改為「${after.relationship}」`);
+    });
+  }
+  const p = state.player;
+  const summary = [`你如今是${p.name}，${p.age}歲，${p.background}`];
+  if (p.personality) summary.push(`性格：${p.personality}`);
+  if (p.appearance) summary.push(`外貌：${p.appearance}`);
+  if (p.goals) summary.push(`目標：${p.goals}`);
+  summary.push(`身懷 ${fmt(p.money)} ${era.currency}，名下「${p.org}」`);
+  if (state.world.background) summary.push(`這個世界「${state.world.name}」：${state.world.background}`);
+  pushLog(state, "event", null,
+    "✍️ 人設與背景已改寫，故事依新設定繼續。" + (changes.length ? "（" + changes.join("；") + "）" : "") + "\n" + summary.join("；") + "。",
+    { title: "人設／背景更新" });
+  return state;
+}
+
+/* NPC 依新性格／關係說話的語氣片段，讓改人設真的影響對話 */
+function npcTone(state, npc) {
+  const t = (npc.personality || "") + " " + (npc.relationship || "");
+  if (/傲嬌|嘴硬/.test(t)) return "哼，別誤會，我可不是特意在等你。";
+  if (/高冷|冷淡|冷漠|淡泊/.test(t)) return "……有事說事。";
+  if (/溫柔|溫婉|體貼/.test(t)) return "慢慢說，我聽著呢，別累著自己。";
+  if (/熱情|熱心|豪爽|熱血/.test(t)) return "哈哈，你來得正好！咱們好好聊聊！";
+  if (/陰險|狡猾|心機/.test(t)) return "呵呵，你這話裡，怕是還藏著別的意思吧？";
+  if (/強勢|霸道|威嚴/.test(t)) return "在我面前，最好把話說清楚。";
+  if (/忠誠|忠直|忠心/.test(t)) return "你放心，我站在你這邊。";
+  if (/精明|商人|生意/.test(t)) return "談什麼都行，先把利害算清楚。";
+  if (/青梅|竹馬|戀人|愛人|未婚|夫妻|妻子|丈夫|女朋友|男朋友/.test(t)) return "你來了，我正想你呢。";
+  if (/死對頭|仇人|敵人|對手/.test(t)) return "又是你。說吧，這次想耍什麼花樣？";
+  if (/師父|長輩|父親|母親|祖母|叔父/.test(t)) return "坐下說話，別站著。";
+  return "";
+}
+function relationshipLine(state, npc) {
+  const rel = npc.relationship || DEFAULT_RELATIONSHIPS[npc.id] || "相識之人";
+  return `我們是${rel}。我是${npc.name}，${npc.role}${npc.personality ? "，性子" + npc.personality : ""}。`;
+}
+function playerPersonaLine(state, npc) {
+  const p = state.player;
+  let s = `你是${p.name}，${p.age}歲，${p.background}。`;
+  if (p.personality) s += `你這個人${p.personality}，圈子裡都知道。`;
+  if (p.appearance) s += `至於模樣嘛——${p.appearance}，想不注意都難。`;
+  if (p.goals) s += `你心裡一直惦記著：${p.goals}。`;
+  if (npc) s += `而我跟你，是${npc.relationship || DEFAULT_RELATIONSHIPS[npc.id] || "相識之人"}。`;
+  return s;
+}
+
+/* ───────────────────────── 建立遊戲 ───────────────────────── */
+let uidCounter = 1;
+function uid(prefix) { return prefix + "_" + (uidCounter++) + "_" + Math.floor(Math.random() * 1e6);}
+
+function createGame(setup) {
+const era = ERAS[setup.era] || ERAS.ancient;
+const rngSeed = Math.floor(Math.random() * 1e9);
+const state = {
+version: 2,
+rngSeed, rngCalls: 0,
+eraId: era.id,
+player: {
+name: setup.name || "無名氏",
+age: setup.age || 25,
+background: setup.background || "身份成謎的穿越者",
+personality: cleanText(setup.personality, 80),
+appearance: cleanText(setup.appearance, 80),
+goals: cleanText(setup.goals, 120),
+backstory: cleanText(setup.backstory, 400),
+org: setup.org || era.orgDefault,
+assets: setup.assets || "",
+money: Math.max(0, setup.money!= null? setup.money: era.moneyDefault),
+reputation: 50, health: 85, energy: 90,
+companyValue: Math.round((setup.money!= null? setup.money: era.moneyDefault) * 1.6),
+dealsSigned: 0, passiveIncome: 0,
+},
+world: {
+name: cleanText(setup.worldName, 30) || era.name,
+background: setup.worldBackground != null ? cleanText(setup.worldBackground, 400) : era.desc,
+},
+npcPersonas: (setup.npcPersonas && typeof setup.npcPersonas === "object") ? JSON.parse(JSON.stringify(setup.npcPersonas)) : {},
+day: 1, period: 1, // 上午
+locationId: era.locations[0].id,
+npcs: {}, inventory: [], documents: [], quests: [], log: [],
+negotiation: null, actionCount: 0, flags: {},
+};
+era.npcs.forEach(n => {
+state.npcs[n.id] = { trust: n.trust, met: false, mood: "平靜"};
+});
+era.startItems.forEach(id => addItem(state, id, 1, true));
+// 開局文件：第一份合約 + 一封信件類文件
+const firstDeal = era.docs.find(d => d.deal!== "none");
+const firstLetter = era.docs.find(d => d.deal === "none");
+if (firstDeal) state.documents.push(makeDocument(state, firstDeal));
+if (firstLetter) state.documents.push(makeDocument(state, firstLetter));
+state.quests = [
+{ id: "q_deal", title: "第一筆交易", desc: "簽署一份合約，踏出立足的第一步。", progress: 0, goal: 1, done: false, rewardText: "聲望 +8"},
+{ id: "q_friend", title: "結識貴人", desc: "讓任意一位人物對你的好感達到 75。", progress: 0, goal: 75, done: false, rewardText: "獲得一份神秘禮物"},
+{ id: "q_rep", title: "嶄露頭角", desc: "讓你的聲望達到 70，成為圈子裡響噹噹的人物。", progress: 50, goal: 70, done: false, rewardText: "被動收入提升"},
+{ id: "q_rich", title: "財富自由之路", desc: "讓你的金錢達到起始金額的兩倍。", progress: state.player.money, goal: Math.max(1000, state.player.money * 2), done: false, rewardText: "聲望 +15"},
+];
+pushLog(state, "chapter", null, "第一章 · 穿越");
+pushLog(state, "narrator", null, era.opening);
+pushLog(state, "narrator", null,
+`你如今的身份是：${state.player.name}，${state.player.age}歲，${state.player.background}。` +
+`你手握 ${fmt(state.player.money)} ${era.currency}，名下有「${state.player.org}」` +
+(state.player.assets? `，另有資產：${state.player.assets}`: "") + "。" +
+(state.player.personality? `你的性格：${state.player.personality}。`: "") +
+(state.player.appearance? `你的模樣：${state.player.appearance}。`: "") +
+(state.player.goals? `你心裡的目標是：${state.player.goals}。`: "") +
+(state.player.backstory? `你的背景故事：${state.player.backstory}`: ""));
+if (state.world.background && state.world.background !== era.desc)
+pushLog(state, "narrator", null, `這個世界「${state.world.name}」的背景是：${state.world.background}`);
+const loc = era.locations[0];
+pushLog(state, "narrator", null, `${loc.desc}`);
+const here = npcsAt(state, loc.id);
+if (here.length) {
+here.forEach(n => { state.npcs[n.id].met = true;});
+pushLog(state, "system", null, `👥 在場人物：${here.map(n => n.name + "（" + n.role + "）").join("、")}`);
+}
+pushLog(state, "system", null, "🗂️ 你的文件匣裡有待處理的文件，點右側（手機在下方）文件即可閱讀、簽署或談判。");
+pushLog(state, "system", null, "✍️ 在下方輸入你的行動或台詞，故事由你推進。試試：「查看文件」「調查四周」，或切換說話模式直接開口。");
+return state;
+}
+
+function eraOf(state) { return ERAS[state.eraId];}
+function rand(state) {
+state.rngCalls++;
+return mulberry(state.rngSeed + state.rngCalls * 7919)();
+}
+function pick(state, arr) { return arr[Math.floor(rand(state) * arr.length)];}
+
+function pushLog(state, type, speaker, text, extra) {
+state.log.push(Object.assign({ type, speaker: speaker || null, text, day: state.day, period: state.period}, extra || {}));
+if (state.log.length > 400) state.log = state.log.slice(-400);
+}
+function npcDef(state, id) {
+const base = eraOf(state).npcs.find(n => n.id === id);
+if (!base) return undefined;
+const ov = (state.npcPersonas && state.npcPersonas[id]) || {};
+const merged = Object.assign({}, base, ov);
+if (!merged.relationship) merged.relationship = DEFAULT_RELATIONSHIPS[id] || "";
+if (!merged.appearance) merged.appearance = "";
+if (!merged.goals) merged.goals = "";
+merged.avatar = ov.avatar || (ov.name ? ov.name[0] : base.avatar);
+return merged;
+}
+function allNpcs(state) { return eraOf(state).npcs.map(n => npcDef(state, n.id)); }
+function npcsAt(state, locationId) { return allNpcs(state).filter(n => n.location === locationId);}
+function presentNpcs(state) { return npcsAt(state, state.locationId);}
+function locationDef(state, id) { return eraOf(state).locations.find(l => l.id === id);}
+
+function addItem(state, itemId, qty, silent) {
+const def = eraOf(state).items[itemId];
+if (!def) return null;
+const existing = state.inventory.find(i => i.id === itemId);
+if (existing) existing.qty += (qty || 1);
+else state.inventory.push({ id: itemId, name: def.name, icon: def.icon, desc: def.desc, qty: qty || 1});
+if (!silent) pushLog(state, "system", null, `🎒 獲得道具：${def.icon} ${def.name}`);
+return def;
+}
+function removeItem(state, itemId) {
+const it = state.inventory.find(i => i.id === itemId);
+if (!it) return false;
+it.qty -= 1;
+if (it.qty <= 0) state.inventory = state.inventory.filter(i => i.id!== itemId);
+return true;
+}
+
+function makeDocument(state, tpl) {
+const era = eraOf(state);
+migrateState(state);
+const npc = tpl.npc ? npcDef(state, tpl.npc) : null;
+const baseNpc = tpl.npc ? era.npcs.find(n => n.id === tpl.npc) : null;
+const fromName = npc ? npc.name : tpl.from;
+const fill = str => {
+let out = String(str)
+.replaceAll("{player}", state.player.name)
+.replaceAll("{org}", state.player.org)
+.replaceAll("{background}", state.player.background)
+.replaceAll("{personality}", state.player.personality || "")
+.replaceAll("{goals}", state.player.goals || "")
+.replaceAll("{world}", state.world.name)
+.replaceAll("{npc}", fromName);
+if (baseNpc && npc && baseNpc.name !== npc.name) out = out.replaceAll(baseNpc.name, npc.name);
+return out;
+};
+const jitter = 0.9 + rand(state) * 0.25;
+const amount = tpl.base? Math.max(10, Math.round(tpl.base * jitter / 10) * 10): 0;
+return {
+id: uid("doc"), type: tpl.type, title: fill(tpl.title), from: fromName, npcId: tpl.npc,
+deal: tpl.deal, amount, originalAmount: amount,
+body: fill(tpl.body), terms: tpl.terms.map(fill),
+status: "pending", dayReceived: state.day,
+// 談判底線：收入型對方最高願付 amount*1.35；支出型對方最低願收 amount*0.65
+limit: tpl.deal === "income"? Math.round(amount * 1.35): tpl.deal === "expense"? Math.round(amount * 0.65): 0,
+};
+}
+function pendingDocs(state) { return state.documents.filter(d => d.status === "pending");}
+
+function changeTrust(state, npcId, delta, reason) {
+const st = state.npcs[npcId];
+if (!st) return;
+const before = st.trust;
+st.trust = clamp(st.trust + delta, 0, 100);
+st.mood = st.trust >= 70? "親近": st.trust >= 50? "友善": st.trust >= 35? "平靜": st.trust >= 20? "冷淡": "敵意";
+if (st.trust!== before && reason) {
+pushLog(state, "system", null, `${delta > 0? "💗": "💔"} ${npcDef(state, npcId).name} 好感 ${delta > 0? "+": ""}${delta}（${reason}），目前 ${st.trust}`);
+}
+}
+
+function advanceTime(state, steps) {
+state.period += (steps || 1);
+while (state.period >= PERIODS.length) {
+state.period -= PERIODS.length;
+state.day += 1;
+newDay(state);
+}
+state.player.energy = clamp(state.player.energy - 6 * (steps || 1), 0, 100);
+}
+
+function newDay(state) {
+const era = eraOf(state);
+pushLog(state, "chapter", null, `第 ${state.day} 天`);
+state.player.energy = clamp(state.player.energy + 55, 0, 100);
+state.player.health = clamp(state.player.health + 4, 0, 100);
+if (state.player.passiveIncome > 0) {
+state.player.money += state.player.passiveIncome;
+pushLog(state, "system", null, `💰 合約被動收入入帳：+${fmt(state.player.passiveIncome)} ${era.currency}（餘額 ${fmt(state.player.money)}）`);
+}
+// 市況波動影響公司估值
+const drift = Math.round(state.player.companyValue * (rand(state) * 0.06 - 0.025));
+state.player.companyValue = Math.max(0, state.player.companyValue + drift);
+if (Math.abs(drift) > state.player.companyValue * 0.02) {
+pushLog(state, "system", null, drift > 0
+? `📈 市況向好，「${state.player.org}」估值上升至 ${fmt(state.player.companyValue)} ${era.currency}。`
+: `📉 市況低迷，「${state.player.org}」估值回落至 ${fmt(state.player.companyValue)} ${era.currency}。`);
+}
+// 每 2 天送來一份新文件（若待處理文件不多）
+if (state.day % 2 === 0 && pendingDocs(state).length < 3) {
+const used = state.documents.map(d => d.title);
+const pool = era.docs.filter(d =>!used.includes(d.title));
+const tpl = pool.length? pick(state, pool): pick(state, era.docs);
+const doc = makeDocument(state, tpl);
+state.documents.unshift(doc);
+pushLog(state, "event", null, `📬 有人送來一份新文件：《${doc.title}》（來自 ${doc.from}），已放入文件匣。`, { title: "新文件送達"});
+}
+}
+
+function checkQuests(state) {
+const era = eraOf(state);
+state.quests.forEach(q => {
+if (q.done) return;
+if (q.id === "q_deal") q.progress = state.player.dealsSigned;
+if (q.id === "q_friend") q.progress = Math.max(...Object.values(state.npcs).map(n => n.trust));
+if (q.id === "q_rep") q.progress = state.player.reputation;
+if (q.id === "q_rich") q.progress = state.player.money;
+if (q.progress >= q.goal) {
+q.done = true;
+pushLog(state, "event", null, `🎯 任務完成：《${q.title}》！獎勵：${q.rewardText}`, { title: "任務完成"});
+if (q.id === "q_deal") state.player.reputation = clamp(state.player.reputation + 8, 0, 100);
+if (q.id === "q_rep") state.player.passiveIncome += Math.round(era.moneyDefault * 0.01) + 20;
+if (q.id === "q_rich") state.player.reputation = clamp(state.player.reputation + 15, 0, 100);
+if (q.id === "q_friend") {
+const giftIds = Object.keys(era.items).filter(id =>!state.inventory.find(i => i.id === id));
+if (giftIds.length) addItem(state, pick(state, giftIds), 1);
+}
+}
+});
+}
+
+function maybeEvent(state) {
+if (rand(state) > 0.16) return;
+const era = eraOf(state);
+const ev = pick(state, era.events);
+pushLog(state, "event", null, ev.text, { title: "⚡ " + ev.title});
+if (ev.effect === "market_up") {
+const gain = Math.round(state.player.companyValue * 0.04) + 50;
+state.player.companyValue += gain;
+pushLog(state, "system", null, `📈 「${state.player.org}」估值 +${fmt(gain)} ${era.currency}`);
+} else if (ev.effect === "rep_up") {
+state.player.reputation = clamp(state.player.reputation + 5, 0, 100);
+pushLog(state, "system", null, "⭐ 聲望 +5");
+} else if (ev.effect === "rep_risk") {
+if (state.player.reputation >= 60) {
+pushLog(state, "narrator", null, "憑著你平日累積的名聲，多數人並不相信這些流言，風波很快平息。");
+} else {
+state.player.reputation = clamp(state.player.reputation - 4, 0, 100);
+pushLog(state, "system", null, "⭐ 聲望 -4（流言傷人，得想辦法挽回）");
+}
+} else if (ev.effect === "gift_item") {
+const ids = Object.keys(era.items);
+addItem(state, pick(state, ids), 1);
+} else if (ev.effect === "tension") {
+state.player.energy = clamp(state.player.energy - 5, 0, 100);
+pushLog(state, "system", null, "😰 你心神不寧，精力 -5。或許該調查一下，或找人商量。");
+}
+}
+
+/* ───────────────────────── 文件與談判 ───────────────────────── */
+function signDocument(state, doc) {
+const era = eraOf(state);
+if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
+if (doc.deal === "expense" && state.player.money < doc.amount) {
+pushLog(state, "system", null, `⚠️ 你的金錢不足（需要 ${fmt(doc.amount)} ${era.currency}，你只有 ${fmt(state.player.money)}），無法簽署。先談判壓價，或去賺錢吧。`);
+return;
+}
+doc.status = "signed";
+state.negotiation = null;
+const npc = npcDef(state, doc.npcId);
+if (doc.deal === "income") {
+state.player.money += doc.amount;
+state.player.passiveIncome += Math.round(doc.amount * 0.02);
+state.player.companyValue += Math.round(doc.amount * 0.5);
+pushLog(state, "narrator", null, `你提筆在《${doc.title}》上簽下名字，蓋上印鑑。${doc.from}露出滿意的笑容，款項很快到帳。`);
+pushLog(state, "system", null, `💰 入帳 +${fmt(doc.amount)} ${era.currency}（餘額 ${fmt(state.player.money)}）；每日被動收入增加。`);
+} else if (doc.deal === "expense") {
+state.player.money -= doc.amount;
+state.player.companyValue += Math.round(doc.amount * 1.3);
+state.player.passiveIncome += Math.round(doc.amount * 0.03);
+pushLog(state, "narrator", null, `你簽下《${doc.title}》，款項劃出。雖然心疼，但這一步棋，為「${state.player.org}」打開了新的局面。`);
+pushLog(state, "system", null, `💸 支出 -${fmt(doc.amount)} ${era.currency}（餘額 ${fmt(state.player.money)}）；公司估值與被動收入上升。`);
+} else {
+pushLog(state, "narrator", null, `你在《${doc.title}》上落了款。這一筆，寫下的是你親手選擇的命運。`);
+state.player.reputation = clamp(state.player.reputation + 3, 0, 100);
+pushLog(state, "system", null, "⭐ 聲望 +3");
+}
+state.player.dealsSigned += 1;
+if (npc) {
+changeTrust(state, npc.id, 6, "合作愉快");
+pushLog(state, "npc", npc.name, pick(state, [
+"合作愉快。跟你做事，就是爽快。",
+"好！我就知道沒看錯人。往後還請多多關照。",
+"簽了就好。這一局，我們雙贏。",
+]), { role: npc.role, avatar: npc.avatar});
+}
+checkQuests(state);
+}
+
+function rejectDocument(state, doc) {
+if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
+doc.status = "rejected";
+state.negotiation = null;
+const npc = npcDef(state, doc.npcId);
+pushLog(state, "narrator", null, `你把《${doc.title}》推了回去，態度明確——這份文件，你不簽。`);
+if (npc) {
+changeTrust(state, npc.id, doc.deal === "none"? -4: -8, "被拒絕");
+pushLog(state, "npc", npc.name, pick(state, [
+"……好，既然你心意已決，我也不強求。只是往後，怕是難再有這樣的機會。",
+"你可想清楚了？錯過這村，可沒這店。",
+"哼。有骨氣。咱們走著瞧。",
+]), { role: npc.role, avatar: npc.avatar});
+}
+checkQuests(state);
+}
+
+function startNegotiation(state, doc) {
+const era = eraOf(state);
+if (doc.deal === "none") {
+pushLog(state, "system", null, `《${doc.title}》不是交易文件，沒有金額可談。你可以閱讀後選擇簽署或拒絕。`);
+return;
+}
+if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
+state.negotiation = { docId: doc.id, rounds: 0};
+const npc = npcDef(state, doc.npcId);
+// 把 NPC 拉到玩家所在地談判（劇情上視為對方到場）
+pushLog(state, "narrator", null, `你約了${doc.from}當面談《${doc.title}》。對方準時赴約，茶盞輕響，談判開始。`);
+if (npc) {
+state.npcs[npc.id].met = true;
+const line = doc.deal === "income"
+? `《${doc.title}》我方開價 ${fmt(doc.amount)} ${era.currency}。這個價，已經很有誠意了。你若有想法，不妨直說——用說話模式告訴我你的價碼。`
+: `《${doc.title}》作價 ${fmt(doc.amount)} ${era.currency}，一分不少……當然，你若真心想要，價錢也不是不能商量。用說話模式出個價我聽聽。`;
+pushLog(state, "npc", npc.name, line, { role: npc.role, avatar: npc.avatar});
+}
+pushLog(state, "system", null, "🤝 談判中：切換「說話」模式出價（例如「我出八千」），或說「成交」接受現價、「算了」結束談判。");
+}
+
+/* 玩家出價談判。回傳是否已處理 */
+function negotiateOffer(state, amount) {
+const era = eraOf(state);
+const neg = state.negotiation;
+if (!neg) return false;
+const doc = state.documents.find(d => d.id === neg.docId);
+if (!doc || doc.status!== "pending") { state.negotiation = null; return false;}
+const npc = npcDef(state, doc.npcId);
+neg.rounds += 1;
+if (era.currency === "萬元" && amount >= 10000 && amount / 10000 >= doc.amount * 0.2 && amount / 10000 <= doc.amount * 3) amount = Math.round(amount / 10000);
+const say = text => { if (npc) pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});};
+
+if (doc.deal === "income") {
+// 對方付錢給玩家，玩家開價越高越好，對方上限 doc.limit
+if (amount <= doc.amount) {
+say(`好，就依你說的 ${fmt(amount)} ${era.currency}。簽字吧。`);
+doc.amount = amount;
+pushLog(state, "system", null, `🤝 達成共識：${fmt(amount)} ${era.currency}。點文件按「簽署」即可成交。`);
+state.negotiation = null;
+} else if (amount <= doc.limit) {
+const counter = Math.round((doc.amount + amount) / 2 / 10) * 10;
+if (neg.rounds >= 2 || amount - doc.amount < doc.amount * 0.12) {
+say(`……行吧，${fmt(amount)} ${era.currency}，就當交你這個朋友。簽字！`);
+doc.amount = amount;
+changeTrust(state, npc.id, 3, "談判讓步");
+pushLog(state, "system", null, `🤝 談判成功！價格談到 ${fmt(amount)} ${era.currency}（原價 ${fmt(doc.originalAmount)}）。點文件按「簽署」成交。`);
+state.negotiation = null;
+} else {
+say(`${fmt(amount)}？胃口不小啊。這樣，我退一步：${fmt(counter)} ${era.currency}，不能再多了。`);
+doc.amount = counter;
+pushLog(state, "system", null, `🤝 對方還價 ${fmt(counter)} ${era.currency}。你可以接受（說「成交」）、再出價，或簽署文件以現價成交。`);
+}
+} else {
+say(`${fmt(amount)}？！你這是獅子大開口。我的底線就在那裡，超過這個數，免談。`);
+changeTrust(state, npc.id, -5, "出價太離譜");
+pushLog(state, "system", null, "⚠️ 出價遠超對方底線，對方有些不悅。把價格降下來再試。");
+}
+} else {
+// 玩家付錢，壓價越低越好，對方底線 doc.limit
+if (amount >= doc.amount) {
+say(`爽快！${fmt(amount)} ${era.currency}，成交。簽字吧。`);
+doc.amount = amount;
+pushLog(state, "system", null, `🤝 達成共識：${fmt(amount)} ${era.currency}。點文件按「簽署」即可成交。`);
+state.negotiation = null;
+} else if (amount >= doc.limit) {
+const counter = Math.round((doc.amount + amount) / 2 / 10) * 10;
+if (neg.rounds >= 2 || doc.amount - amount < doc.amount * 0.12) {
+say(`唉……${fmt(amount)} 就 ${fmt(amount)} 吧，誰讓我急著出手。簽字！`);
+doc.amount = amount;
+changeTrust(state, npc.id, 3, "談判讓步");
+pushLog(state, "system", null, `🤝 談判成功！價格壓到 ${fmt(amount)} ${era.currency}（原價 ${fmt(doc.originalAmount)}）。點文件按「簽署」成交。`);
+state.negotiation = null;
+} else {
+say(`${fmt(amount)} 太低了。這樣，${fmt(counter)} ${era.currency}，我再退一步，你也別再壓了。`);
+doc.amount = counter;
+pushLog(state, "system", null, `🤝 對方還價 ${fmt(counter)} ${era.currency}。你可以接受（說「成交」）、再出價，或簽署文件以現價成交。`);
+}
+} else {
+say(`${fmt(amount)}？你這是打發叫花子呢。這個價，絕無可能。`);
+changeTrust(state, npc.id, -5, "壓價太狠");
+pushLog(state, "system", null, "⚠️ 出價遠低於對方底線。把價格提高一些再試。");
+}
+}
+return true;
+}
+
+/* ───────────────────────── 道具 ───────────────────────── */
+function useItem(state, itemId) {
+const era = eraOf(state);
+const inv = state.inventory.find(i => i.id === itemId);
+const def = era.items[itemId];
+if (!inv ||!def) { pushLog(state, "system", null, "你沒有這個道具。"); return;}
+pushLog(state, "narrator", null, def.useText);
+const p = state.player;
+if (def.effect === "health") { p.health = clamp(p.health + def.value, 0, 100); pushLog(state, "system", null, `❤️ 健康 +${def.value}（目前 ${p.health}）`);}
+else if (def.effect === "energy") { p.energy = clamp(p.energy + def.value, 0, 100); pushLog(state, "system", null, `⚡ 精力 +${def.value}（目前 ${p.energy}）`);}
+else if (def.effect === "rep") { p.reputation = clamp(p.reputation + def.value, 0, 100); pushLog(state, "system", null, `⭐ 聲望 +${def.value}（目前 ${p.reputation}）`);}
+else if (def.effect === "money") { p.money += def.value; pushLog(state, "system", null, `💰 +${fmt(def.value)} ${era.currency}（餘額 ${fmt(p.money)}）`);}
+else if (def.effect === "contact") {
+const here = presentNpcs(state);
+if (here.length) { changeTrust(state, here[0].id, def.value, "用心聯絡");}
+else { p.reputation = clamp(p.reputation + 3, 0, 100); pushLog(state, "system", null, "⭐ 聲望 +3（你的人脈網悄悄擴大）");}
+} else if (def.effect === "gift") {
+const here = presentNpcs(state);
+if (here.length) changeTrust(state, here[0].id, def.value, "氣氛融洽");
+else { p.energy = clamp(p.energy + 8, 0, 100); pushLog(state, "system", null, "⚡ 精力 +8");}
+} else if (def.effect === "secret") {
+const unmet = allNpcs(state).filter(n =>!state.flags["secret_" + n.id]);
+if (unmet.length) {
+const n = pick(state, unmet);
+state.flags["secret_" + n.id] = true;
+pushLog(state, "event", null, `🔍 你得知了${n.name}的秘密：${n.secret}`, { title: "掌握情報"});
+p.reputation = clamp(p.reputation + 4, 0, 100);
+pushLog(state, "system", null, "⭐ 聲望 +4（情報就是力量）");
+} else {
+p.reputation = clamp(p.reputation + 4, 0, 100);
+pushLog(state, "system", null, "⭐ 聲望 +4");
+}
+}
+// 消耗型道具用完消失；信物類（玉佩/令牌/鑰匙/手機/公章/劍）保留
+const keepers = ["jade", "token", "key", "phone", "seal", "sword"];
+if (!keepers.includes(itemId)) removeItem(state, itemId);
+checkQuests(state);
+}
+
+function giveItem(state, itemId, npc) {
+const inv = state.inventory.find(i => i.id === itemId);
+if (!inv) { pushLog(state, "system", null, "你沒有這個道具。"); return;}
+removeItem(state, itemId);
+pushLog(state, "narrator", null, `你把「${inv.name}」遞給${npc.name}。`);
+const gain = 10 + Math.floor(rand(state) * 8);
+changeTrust(state, npc.id, gain, "收到禮物");
+pushLog(state, "npc", npc.name, pick(state, [
+"這……太貴重了。我收下，心意我記住了。",
+"你有心了。往後有事，儘管開口。",
+"哎呀，這怎麼好意思。那我就不客氣了，謝謝你。",
+]), { role: npc.role, avatar: npc.avatar});
+checkQuests(state);
+}
+
+/* ───────────────────────── 移動與場景 ───────────────────────── */
+function travelTo(state, loc) {
+state.locationId = loc.id;
+pushLog(state, "narrator", null, `你來到。${loc.desc}`);
+const here = presentNpcs(state);
+if (here.length) {
+here.forEach(n => { state.npcs[n.id].met = true;});
+pushLog(state, "system", null, `👥 在場人物：${here.map(n => n.name + "（" + n.role + "）").join("、")}`);
+const n = here[0];
+const tone = npcTone(state, n);
+pushLog(state, "npc", n.name, (tone ? tone + " " : "") + pick(state, n.greet), { role: n.role, avatar: n.avatar});
+} else {
+pushLog(state, "narrator", null, "這裡暫時沒有其他人，正好讓你靜下心來想想下一步。");
+}
+}
+
+function lookAround(state) {
+const loc = locationDef(state, state.locationId);
+pushLog(state, "narrator", null, `${loc.desc}`);
+const here = presentNpcs(state);
+if (here.length) pushLog(state, "system", null, `👥 在場：${here.map(n => `${n.name}（${n.role}，好感 ${state.npcs[n.id].trust}）`).join("、")}`);
+const docs = pendingDocs(state);
+if (docs.length) pushLog(state, "system", null, `🗂️ 待處理文件：${docs.map(d => `《${d.title}》`).join("、")}`);
+pushLog(state, "system", null, `📍 可前往：${eraOf(state).locations.filter(l => l.id!== loc.id).map(l => l.name).join("、")}`);
+}
+
+function investigate(state) {
+const era = eraOf(state);
+const roll = rand(state);
+if (roll < 0.38) {
+const ids = Object.keys(era.items);
+const id = pick(state, ids);
+pushLog(state, "narrator", null, pick(state, [
+"你仔細翻找，忽然指尖觸到一個硬物——",
+"你四處查看，在不起眼的角落發現了東西。",
+"你留心觀察周遭，果然有所收穫。",
+]));
+addItem(state, id, 1);
+} else if (roll < 0.58) {
+const pool = era.docs;
+const doc = makeDocument(state, pick(state, pool));
+state.documents.unshift(doc);
+pushLog(state, "narrator", null, `你在桌案／信箱裡發現一份文件：《${doc.title}》（來自 ${doc.from}），已收入文件匣。`);
+} else if (roll < 0.8) {
+const unmet = allNpcs(state).filter(n =>!state.flags["secret_" + n.id]);
+if (unmet.length) {
+const n = pick(state, unmet);
+state.flags["secret_" + n.id] = true;
+pushLog(state, "event", null, `🔍 你打聽到關於${n.name}的消息：${n.secret}`, { title: "打聽到情報"});
+} else {
+state.player.reputation = clamp(state.player.reputation + 3, 0, 100);
+pushLog(state, "narrator", null, "你四處走動，與人攀談，不知不覺間名聲又傳開了些。");
+pushLog(state, "system", null, "⭐ 聲望 +3");
+}
+} else {
+const gain = Math.round(era.moneyDefault * (0.02 + rand(state) * 0.05));
+state.player.money += gain;
+pushLog(state, "narrator", null, "你順手處理了些零碎事務，竟也小有進帳。");
+pushLog(state, "system", null, `💰 +${fmt(gain)} ${era.currency}（餘額 ${fmt(state.player.money)}）`);
+}
+}
+
+/* ───────────────────────── NPC 對話回應 ───────────────────────── */
+function npcSay(state, npc, text) {
+state.npcs[npc.id].met = true;
+pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});
+}
+
+/* 玩家說話後，在場 NPC（或談判對象）依關鍵字回應 */
+function respondToSpeech(state, text) {
+const era = eraOf(state);
+const amount = parseAmount(text);
+
+// 談判中：出價 / 成交 / 放棄
+if (state.negotiation) {
+const doc = state.documents.find(d => d.id === state.negotiation.docId);
+if (/成交|就這樣|接受|同意|簽/.test(text) &&!amount) {
+const npc = npcDef(state, doc.npcId);
+npcSay(state, npc, `好，${fmt(doc.amount)} ${era.currency}，成交！簽字吧。`);
+pushLog(state, "system", null, `🤝 達成共識：${fmt(doc.amount)} ${era.currency}。點文件按「簽署」即可成交。`);
+state.negotiation = null;
+return;
+}
+if (/算了|不談了|放棄|改天/.test(text)) {
+const npc = npcDef(state, doc.npcId);
+npcSay(state, npc, "也好，買賣不成仁義在。你想通了，隨時來找我。");
+state.negotiation = null;
+pushLog(state, "system", null, "🤝 談判暫時結束，文件仍在文件匣中。");
+return;
+}
+if (amount) { negotiateOffer(state, amount); return;}
+const npc = npcDef(state, doc.npcId);
+npcSay(state, npc, `價錢的事，你給個數。現在是 ${fmt(doc.amount)} ${era.currency}，你出多少？`);
+return;
+}
+
+const here = presentNpcs(state);
+if (!here.length) {
+pushLog(state, "narrator", null, "四下無人，你的話散在風裡。或許該去人多的地方走走。");
+return;
+}
+// 提到名字就由那位回應，否則在場第一位
+const npc = here.find(n => { const short = n.name.replace(/姑娘|掌櫃|總|經理|大夫|侍衛|秘書|行長|夫人|劍客|娘子|師兄|醫仙|鏢頭/g, ""); return text.includes(n.name) || (short.length >= 1 && text.includes(short)); }) || here[0];
+const trust = state.npcs[npc.id].trust;
+const warm = trust >= 60, cold = trust < 35;
+
+// 人設問答：NPC 依目前（可編輯的）人設回答
+if (/我們是什麼關係|你和我|你跟我|什麼關係|你是誰|介紹一下你自己|你的性格|你是什麼樣的人/.test(text)) {
+changeTrust(state, npc.id, 1, "聊起彼此");
+npcSay(state, npc, relationshipLine(state, npc) + (npc.appearance ? `我這副模樣——${npc.appearance}。` : "") + (npc.goals ? `我心裡想的是：${npc.goals}。` : ""));
+return;
+}
+if (/我是誰|我的身份|你覺得我是|我是怎樣的人|我的性格|我的目標|我長什麼樣|我的背景/.test(text)) {
+changeTrust(state, npc.id, 1, "聊起彼此");
+npcSay(state, npc, playerPersonaLine(state, npc));
+return;
+}
+if (/這個世界|這本書|世界背景|這裡是什麼地方|時代背景/.test(text)) {
+npcSay(state, npc, `這裡是「${state.world.name}」。${state.world.background || era.desc}`);
+return;
+}
+
+// 出價但不在談判：若有待處理合約且對方是文件來源，自動進入談判
+if (amount && /出|價|錢|買|賣|成交|多少/.test(text)) {
+const doc = pendingDocs(state).find(d => d.npcId === npc.id && d.deal!== "none");
+if (doc) {
+state.negotiation = { docId: doc.id, rounds: 0};
+pushLog(state, "narrator", null, `你直接向${npc.name}談起《${doc.title}》的價錢。`);
+negotiateOffer(state, amount);
+return;
+}
+}
+
+if (/謝謝|感謝|多謝|辛苦了/.test(text)) {
+changeTrust(state, npc.id, 4, "道謝");
+npcSay(state, npc, warm? "跟我還客氣什麼。你的事，就是我的事。": "舉手之勞，不必掛心。");
+} else if (/對不起|抱歉|是我錯|原諒/.test(text)) {
+changeTrust(state, npc.id, 6, "誠懇道歉");
+npcSay(state, npc, "……你能這麼說，我心裡好受多了。過去的事，就讓它過去吧。");
+} else if (/喜歡你|愛你|心悅|嫁給我|娶我|在一起/.test(text)) {
+if (warm) { changeTrust(state, npc.id, 8, "真心話"); npcSay(state, npc, "你……突然說這個，我一點準備都沒有。可是，我很開心。真的。");}
+else if (cold) { changeTrust(state, npc.id, -3, "唐突"); npcSay(state, npc, "你我還沒熟到那個地步吧。請自重。");}
+else { changeTrust(state, npc.id, 3, "心意"); npcSay(state, npc, "這話……我先記在心裡。給我一點時間，好嗎？");}
+} else if (/威脅|小心點|走著瞧|不會放過|弄死|殺了你|報復/.test(text)) {
+changeTrust(state, npc.id, -10, "出言威脅");
+npcSay(state, npc, cold? "哼，我倒要看看你有什麼本事。": "你這話是什麼意思？我勸你冷靜一點。");
+state.player.reputation = clamp(state.player.reputation - 2, 0, 100);
+} else if (/合作|聯手|一起|合夥|結盟/.test(text)) {
+if (warm) { changeTrust(state, npc.id, 5, "提出合作"); npcSay(state, npc, "我正有此意。跟你合作，我放心。具體怎麼分工，你說了算。");}
+else { npcSay(state, npc, `合作可以談。咱們是${npc.relationship || "相識之人"}，但我要先看到你的誠意和實力。拿出點成績來。`);}
+} else if (/秘密|真相|到底怎麼回事|告訴我|打聽|消息|行情|最近/.test(text)) {
+if (warm || state.flags["secret_" + npc.id]) {
+npcSay(state, npc, "既然你問了，我就直說。" + npc.secret);
+state.flags["secret_" + npc.id] = true;
+} else {
+npcSay(state, npc, "這事……我不方便說。等咱們再熟些吧。");
+}
+} else if (/生意|合約|合同|簽約|交易|買賣|投資|併購|貸款/.test(text)) {
+const doc = pendingDocs(state).find(d => d.npcId === npc.id);
+if (doc) {
+npcSay(state, npc, `正好，《${doc.title}》還等著你定奪。${doc.deal!== "none"? "價錢是 " + fmt(doc.amount) + " " + era.currency + "，你可以出價談判，也可以直接簽。": "你看完之後，簽或不簽，給我個準話。"}`);
+} else {
+npcSay(state, npc, pick(state, [
+"生意的事，我最喜歡跟爽快人談。你有什麼想法，說來聽聽。",
+"最近行情不錯，正是出手的好時機。你手頭有什麼計劃？",
+"談生意可以，但親兄弟明算帳，條款得寫清楚。",
+]));
+}
+} else if (/幫我|求你|拜託|需要你/.test(text)) {
+if (warm) { changeTrust(state, npc.id, 2, "坦誠求助"); npcSay(state, npc, "你開口了，我自然幫。說吧，要我做什麼？");}
+else npcSay(state, npc, "幫忙可以，但我能得到什麼好處？天下沒有白吃的午餐。");
+} else if (/你好|早安|午安|晚安|好久不見|在嗎/.test(text)) {
+changeTrust(state, npc.id, 2, "打招呼");
+const tone = npcTone(state, npc);
+npcSay(state, npc, (tone ? tone + " " : "") + pick(state, npc.greet));
+} else if (/再見|告辭|先走了|回頭見/.test(text)) {
+npcSay(state, npc, warm? "路上小心。記得常來，我等你。": "慢走，不送。");
+} else if (/厲害|佩服|了不起|真好看|漂亮|帥|聰明/.test(text)) {
+changeTrust(state, npc.id, 4, "稱讚");
+npcSay(state, npc, warm? "你嘴真甜。……謝謝，我很開心。": "過獎了。你也不差。");
+} else if (/笨|蠢|廢物|沒用|滾/.test(text)) {
+changeTrust(state, npc.id, -8, "出言不遜");
+npcSay(state, npc, "你說什麼？！……好，很好。這筆帳，我記下了。");
+} else if (/[？?]|嗎|呢|為什麼|怎麼|什麼/.test(text)) {
+npcSay(state, npc, pick(state, [
+"這事說來話長。簡單講，就是各方都在等一個時機——而你，可能就是那個變數。",
+"你問到點子上了。我的看法是：先穩住陣腳，再圖進取。",
+warm? "我跟你說實話吧，這裡頭的水，深得很。你千萬小心。": "這個嘛……我也說不準。你自己多留個心眼。",
+"嗯……讓我想想。依我看，關鍵在於你下一步怎麼走。",
+]));
+changeTrust(state, npc.id, 1, "交談");
+} else {
+npcSay(state, npc, pick(state, [
+warm? "嗯，我聽著呢。你說的，我都記在心裡。": "哦？有點意思，繼續說。",
+"原來如此。你的想法，總是跟別人不一樣。",
+warm? "跟你說話，總讓人安心。": "我明白了。這事，我會放在心上。",
+"好，我知道了。接下來你打算怎麼做？",
+state.player.goals ? `你不是一直想著「${state.player.goals}」嗎？這一步，可別走偏了。` : "你心裡那盤棋，我大概猜得到幾分。",
+npc.relationship ? `咱們是${npc.relationship}，有話你就直說，不用繞。` : "有話直說吧。",
+]));
+changeTrust(state, npc.id, 1, "交談");
+}
+}
+
+/* ───────────────────────── 主輸入處理 ───────────────────────── */
+function processInput(state, rawText, mode) {
+const era = eraOf(state);
+const text = (rawText || "").trim();
+if (!text) return state;
+state.actionCount += 1;
+
+// 模式判定：說話模式，或以「說：」開頭
+let isSay = mode === "say";
+let content = text;
+const sayPrefix = text.match(/^(說|對他說|對她說|開口說)[：:]\s*(.+)$/);
+if (sayPrefix) { isSay = true; content = sayPrefix[2];}
+
+if (isSay) {
+// 玩家台詞逐字呈現，絕不改寫
+pushLog(state, "player-say", state.player.name, content);
+respondToSpeech(state, content);
+advanceTime(state, 1);
+checkQuests(state);
+return state;
+}
+
+pushLog(state, "player-act", state.player.name, text);
+const t = text;
+
+// ── 查看類 ──
+if (/^(幫助|玩法|說明|help)$/i.test(t)) {
+pushLog(state, "system", null, "✍️ 輸入行動或切換說話模式開口。可以：前往地點、調查四周、查看文件、談生意出價、使用道具、送禮、休息、工作。右上角「✏️ 人設／背景」隨時可改你與 NPC 的人設。點「玩法」看詳細說明。");
+return state;
+}
+if (/查看四周|環顧|看看周圍|觀察|四周/.test(t)) { lookAround(state); advanceTime(state, 1); return state;}
+if (/查看文件|看文件|文件匣|打開文件|讀文件/.test(t)) {
+const docs = pendingDocs(state);
+if (docs.length) pushLog(state, "system", null, `🗂️ 待處理文件：${docs.map(d => `《${d.title}》（${d.type}，來自 ${d.from}${d.deal!== "none"? "，" + fmt(d.amount) + " " + era.currency: ""}）`).join("；")}。點右側文件即可閱讀、簽署、拒絕或談判。`);
+else pushLog(state, "system", null, "🗂️ 目前沒有待處理的文件。探索或推進劇情，可能會有新文件送達。");
+return state;
+}
+if (/背包|道具|物品欄|查看物品/.test(t)) {
+if (state.inventory.length) pushLog(state, "system", null, `🎒 背包：${state.inventory.map(i => `${i.icon} ${i.name}×${i.qty}`).join("、")}。輸入「使用＋道具名」或點道具即可使用。`);
+else pushLog(state, "system", null, "🎒 背包是空的。調查四周或完成任務可以獲得道具。");
+return state;
+}
+if (/人設|身份卡|我的背景|查看身份/.test(t)) {
+const p = state.player;
+pushLog(state, "system", null, `🪪 ${p.name}，${p.age}歲，${p.background}` +
+(p.personality ? `｜性格：${p.personality}` : "") + (p.appearance ? `｜外貌：${p.appearance}` : "") +
+(p.goals ? `｜目標：${p.goals}` : "") + `｜金錢 ${fmt(p.money)} ${era.currency}｜「${p.org}」` +
+(p.assets ? `｜資產：${p.assets}` : "") + `｜世界「${state.world.name}」：${state.world.background || ""}（右上角「✏️ 人設／背景」隨時可改）`);
+return state;
+}
+if (/狀態|數值|我的錢|餘額|資產/.test(t)) {
+const p = state.player;
+pushLog(state, "system", null, `📊 ${p.name}｜金錢 ${fmt(p.money)} ${era.currency}｜聲望 ${p.reputation}｜健康 ${p.health}｜精力 ${p.energy}｜「${p.org}」估值 ${fmt(p.companyValue)}｜每日被動收入 ${fmt(p.passiveIncome)}`);
+return state;
+}
+
+// ── 文件操作（文字版）──
+const docMention = state.documents.find(d => d.status === "pending" && (t.includes(d.title) || t.includes(d.type)));
+if (/簽署|簽字|簽約|落款|畫押/.test(t)) {
+const doc = docMention || pendingDocs(state)[0];
+if (doc) signDocument(state, doc);
+else pushLog(state, "system", null, "目前沒有待簽署的文件。");
+advanceTime(state, 1); maybeEvent(state); return state;
+}
+if (/拒絕|不簽|退回文件|撕掉/.test(t)) {
+const doc = docMention || pendingDocs(state)[0];
+if (doc) rejectDocument(state, doc);
+else pushLog(state, "system", null, "目前沒有可拒絕的文件。");
+advanceTime(state, 1); return state;
+}
+if (/談判|討價還價|議價|壓價|還價/.test(t)) {
+const doc = docMention || pendingDocs(state).find(d => d.deal!== "none");
+if (doc) startNegotiation(state, doc);
+else pushLog(state, "system", null, "目前沒有可談判的交易文件。");
+return state;
+}
+
+// ── 道具使用 / 送禮 ──
+const invMention = state.inventory.find(i => t.includes(i.name) || t.includes(i.name.replace(/母親留下的|一疊|一罈|「聽雨」|舊劍/g, "")) ||
+Object.keys(era.items).some(id => id === i.id && t.includes(era.items[id].name.slice(0, 2))));
+const npcMention = allNpcs(state).find(n => t.includes(n.name));
+if (/送給|贈給|給.*禮物|送禮/.test(t) && invMention) {
+const npc = npcMention || presentNpcs(state)[0];
+if (npc) giveItem(state, invMention.id, npc);
+else pushLog(state, "narrator", null, "這裡沒有可以送禮的對象。先去找人吧。");
+advanceTime(state, 1); return state;
+}
+if ((/使用|服用|吃下|喝下|打開|亮出|出示|展開|研讀|兌換|啟動/.test(t)) && invMention) {
+useItem(state, invMention.id);
+advanceTime(state, 1); maybeEvent(state); return state;
+}
+
+// ── 移動 ──
+const dest = era.locations.find(l => l.id!== state.locationId &&
+(t.includes(l.name) || l.keywords.some(k => t.includes(k))));
+if (dest && /去|前往|到|回|走|出發|逛/.test(t)) {
+travelTo(state, dest);
+advanceTime(state, 1); maybeEvent(state); return state;
+}
+
+// ── 休息 / 睡覺 ──
+if (/休息|睡覺|睡一覺|打坐|歇息|補眠|躺下/.test(t)) {
+const p = state.player;
+p.energy = clamp(p.energy + 45, 0, 100);
+p.health = clamp(p.health + 8, 0, 100);
+pushLog(state, "narrator", null, pick(state, [
+"你找了個安靜的地方休息，緊繃的神經慢慢鬆開。醒來時，頭腦清明了許多。",
+"你閉目養神，把近日的局勢在腦中過了一遍。下一步棋，漸漸清晰。",
+]));
+pushLog(state, "system", null, `⚡ 精力恢復至 ${p.energy}，❤️ 健康 ${p.health}`);
+advanceTime(state, 2);
+return state;
+}
+
+// ── 工作 / 經營 ──
+if (/工作|經營|打理|上班|接鏢|行俠|主持|處理業務|賺錢|做生意/.test(t)) {
+const p = state.player;
+if (p.energy < 15) {
+pushLog(state, "narrator", null, "你累得眼皮打架，再硬撐下去只會出錯。先休息吧。");
+return state;
+}
+const base = era.moneyDefault * 0.03;
+const earn = Math.round(base * (0.6 + p.reputation / 100) * (0.7 + rand(state) * 0.7));
+p.money += earn;
+p.companyValue += Math.round(earn * 0.6);
+p.energy = clamp(p.energy - 14, 0, 100);
+if (rand(state) < 0.4) { p.reputation = clamp(p.reputation + 2, 0, 100);}
+pushLog(state, "narrator", null, `你專心${era.workVerb}，忙得腳不沾地。等回過神來，帳目上已經多了一筆進項。`);
+pushLog(state, "system", null, `💰 +${fmt(earn)} ${era.currency}（餘額 ${fmt(p.money)}），⚡ 精力 ${p.energy}`);
+advanceTime(state, 2); maybeEvent(state); checkQuests(state); return state;
+}
+
+// ── 修煉 / 學習 / 訓練 ──
+if (/修煉|練功|學習|讀書|訓練|鍛鍊|研究|進修/.test(t)) {
+const p = state.player;
+p.health = clamp(p.health + 6, 0, 100);
+p.reputation = clamp(p.reputation + 2, 0, 100);
+p.energy = clamp(p.energy - 10, 0, 100);
+pushLog(state, "narrator", null, "你沉下心來精進自己。汗水不會騙人，你能感覺到自己比昨天更強了一點。");
+pushLog(state, "system", null, `❤️ 健康 ${p.health}，⭐ 聲望 ${p.reputation}，⚡ 精力 ${p.energy}`);
+advanceTime(state, 2); checkQuests(state); return state;
+}
+
+// ── 吃飯 ──
+if (/吃飯|吃東西|用餐|吃麵|下館子|點菜/.test(t)) {
+const cost = Math.max(5, Math.round(era.moneyDefault * 0.005));
+if (state.player.money >= cost) {
+state.player.money -= cost;
+state.player.health = clamp(state.player.health + 7, 0, 100);
+state.player.energy = clamp(state.player.energy + 12, 0, 100);
+pushLog(state, "narrator", null, "你好好吃了一頓，熱湯下肚，整個人都活過來了。");
+pushLog(state, "system", null, `💸 -${fmt(cost)} ${era.currency}，❤️ 健康 ${state.player.health}，⚡ 精力 ${state.player.energy}`);
+} else {
+pushLog(state, "narrator", null, "你摸了摸口袋——錢不夠下館子了。得先想辦法賺錢。");
+}
+advanceTime(state, 1); return state;
+}
+
+// ── 調查 / 探索 ──
+if (/調查|探索|翻找|搜尋|尋找|打聽|查看|檢查|翻看/.test(t)) {
+investigate(state);
+advanceTime(state, 1); maybeEvent(state); checkQuests(state); return state;
+}
+
+// ── 購買 ──
+if (/買|購買|採購/.test(t)) {
+const amount = parseAmount(t);
+const cost = amount || Math.round(era.moneyDefault * 0.04);
+if (state.player.money < cost) {
+pushLog(state, "narrator", null, `你看了看價格——${fmt(cost)} ${era.currency}，以你現在的財力，還買不起。`);
+} else {
+state.player.money -= cost;
+const ids = Object.keys(era.items);
+pushLog(state, "narrator", null, `你花了 ${fmt(cost)} ${era.currency}，買下了心儀之物。`);
+addItem(state, pick(state, ids), 1);
+pushLog(state, "system", null, `💸 餘額 ${fmt(state.player.money)} ${era.currency}`);
+}
+advanceTime(state, 1); return state;
+}
+
+// ── 與 NPC 互動（行動模式提到 NPC）──
+if (npcMention) {
+if (!presentNpcs(state).find(n => n.id === npcMention.id)) {
+const loc = locationDef(state, npcMention.location);
+pushLog(state, "narrator", null, `${npcMention.name}不在這裡。聽說他／她通常在。輸入「前往${loc.name}」去找他／她。`);
+return state;
+}
+if (/問|打聽|請教/.test(t)) {
+// 把問題轉交對話引擎，但不替玩家編台詞：僅以行動描述呈現，NPC 回應內容
+respondToSpeech(state, t.replace(npcMention.name, ""));
+} else if (/擁抱|抱住|牽手|親/.test(t)) {
+const trust = state.npcs[npcMention.id].trust;
+if (trust >= 60) { changeTrust(state, npcMention.id, 6, "親近"); npcSay(state, npcMention, "……你突然這樣，我心跳好快。別放開，好嗎？");}
+else { changeTrust(state, npcMention.id, -4, "唐突"); npcSay(state, npcMention, "你做什麼？請你放尊重一點。");}
+} else if (/打|揍|攻擊|動手|教訓/.test(t)) {
+changeTrust(state, npcMention.id, -15, "動手");
+state.player.health = clamp(state.player.health - 8, 0, 100);
+state.player.reputation = clamp(state.player.reputation - 5, 0, 100);
+pushLog(state, "narrator", null, `你與${npcMention.name}動起手來，場面一度混亂。等被人拉開，你身上掛了彩，名聲也受了損。`);
+npcSay(state, npcMention, "你瘋了嗎？！這件事，我絕不會善罷甘休！");
+pushLog(state, "system", null, `❤️ 健康 ${state.player.health}，⭐ 聲望 ${state.player.reputation}`);
+} else {
+npcSay(state, npcMention, pick(state, npcMention.greet));
+changeTrust(state, npcMention.id, 1, "互動");
+}
+advanceTime(state, 1); maybeEvent(state); checkQuests(state); return state;
+}
+
+// ── 通用行動：依場景敘事，小幅推進 ──
+const loc = locationDef(state, state.locationId);
+const here = presentNpcs(state);
+pushLog(state, "narrator", null, pick(state, [
+`你在付諸行動。事情的發展雖不如預想中轟轟烈烈，卻也悄悄推動了局勢。`,
+`你下定決心，開始行動。周遭的人投來目光——你的每一步，都在改寫原書的劇情。`,
+`你依自己的想法行事。命運的齒輪，發出輕微的轉動聲。`,
+]));
+if (here.length && rand(state) < 0.55) {
+const n = here[0];
+npcSay(state, n, pick(state, [
+"你這一步，走得妙。我開始期待接下來的發展了。",
+"原來你打的是這個主意……有意思。",
+state.npcs[n.id].trust >= 60? "不管你做什麼決定，我都站在你這邊。": "哼，我倒要看看你能玩出什麼花樣。",
+]));
+}
+const roll = rand(state);
+if (roll < 0.3) {
+const gain = Math.round(era.moneyDefault * 0.015 * (0.5 + rand(state)));
+state.player.money += gain;
+pushLog(state, "system", null, `💰 意外進帳 +${fmt(gain)} ${era.currency}（餘額 ${fmt(state.player.money)}）`);
+} else if (roll < 0.55) {
+state.player.reputation = clamp(state.player.reputation + 2, 0, 100);
+pushLog(state, "system", null, `⭐ 聲望 +2（目前 ${state.player.reputation}）`);
+}
+advanceTime(state, 1);
+maybeEvent(state);
+checkQuests(state);
+return state;
+}
+
+/* ───────────────────────── 存檔 ───────────────────────── */
+const SAVE_KEY = "book-life-save-v1";
+function saveGame(state) {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); return true; }
+  catch (e) { return false; }
+}
+function loadGame() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+/* ───────────────────────── UI ───────────────────────── */
+if (typeof document !== "undefined") {
+  let state = null;
+  let mode = "act";
+  let selectedEra = "ancient";
+  let openDocId = null;
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.add("hidden"), 2600);
+  }
+
+  /* ── 設定畫面 ── */
+  function renderEraCards() {
+    $("era-cards").innerHTML = Object.values(ERAS).map(e => `
+      <button type="button" class="era-card ${e.id === selectedEra ? "selected" : ""}" data-era="${e.id}">
+        <div class="era-icon">${e.icon}</div>
+        <div class="era-name">${e.name}</div>
+        <div class="era-desc">${e.desc}</div>
+      </button>`).join("");
+    document.querySelectorAll(".era-card").forEach(card => {
+      card.addEventListener("click", () => {
+        selectedEra = card.dataset.era;
+        renderEraCards(); renderPresets();
+        const era = ERAS[selectedEra];
+        $("f-currency").textContent = era.currency;
+        $("f-money").value = era.moneyDefault;
+        if (!$("f-org").value) $("f-org").placeholder = "例如：" + era.orgDefault;
+      });
+    });
+  }
+  function renderPresets() {
+    $("bg-presets").innerHTML = ERAS[selectedEra].backgrounds.map(b =>
+      `<button type="button" class="preset-chip" data-bg="${esc(b)}">${esc(b)}</button>`).join("");
+    document.querySelectorAll(".preset-chip").forEach(chip => {
+      chip.addEventListener("click", () => { $("f-background").value = chip.dataset.bg; });
+    });
+  }
+
+  function showSetup() {
+    $("setup-screen").classList.remove("hidden");
+    $("game-screen").classList.add("hidden");
+    const saved = loadGame();
+    if (saved && saved.player) {
+      $("continue-box").classList.remove("hidden");
+      $("continue-info").textContent =
+        `${saved.player.name}（${ERAS[saved.eraId].name}）· 第 ${saved.day} 天 · ${fmt(saved.player.money)} ${ERAS[saved.eraId].currency}`;
+    } else {
+      $("continue-box").classList.add("hidden");
+    }
+  }
+
+  function startGame(s) {
+    state = migrateState(s);
+    $("setup-screen").classList.add("hidden");
+    $("game-screen").classList.remove("hidden");
+    renderAll(true);
+    saveGame(state);
+  }
+
+  /* ── 渲染 ── */
+  function renderStats() {
+    const era = eraOf(state), p = state.player;
+    $("tb-era").textContent = era.icon + " " + (state.world && state.world.name ? state.world.name : era.name);
+    $("stats-bar").innerHTML = `
+      <span class="stat-chip">💰 金錢 <b>${fmt(p.money)}</b> ${era.currency}</span>
+      <span class="stat-chip">🏢 「${esc(p.org)}」估值 <b>${fmt(p.companyValue)}</b></span>
+      <span class="stat-chip">⭐ 聲望 <b>${p.reputation}</b></span>
+      <span class="stat-chip">❤️ 健康 <b>${p.health}</b><span class="bar"><i style="width:${p.health}%"></i></span></span>
+      <span class="stat-chip">⚡ 精力 <b>${p.energy}</b><span class="bar energy"><i style="width:${p.energy}%"></i></span></span>
+      <span class="stat-chip">📅 第 <b>${state.day}</b> 天 · ${PERIODS[state.period]}</span>
+      ${p.passiveIncome > 0 ? `<span class="stat-chip">🔁 每日收入 <b>+${fmt(p.passiveIncome)}</b></span>` : ""}`;
+  }
+
+  function renderScene() {
+    const loc = locationDef(state, state.locationId);
+    $("scene-location").textContent = loc.icon + " " + loc.name;
+    $("scene-time").textContent = `第 ${state.day} 天 · ${PERIODS[state.period]}`;
+    const here = presentNpcs(state);
+    $("scene-npcs").innerHTML = here.length
+      ? here.map(n => `<span class="npc-tag">${esc(n.name)} <small>${esc(n.role)} · 好感 ${state.npcs[n.id].trust}</small></span>`).join("")
+      : `<span class="npc-tag">四下無人</span>`;
+  }
+
+  function entryHtml(e) {
+    if (e.type === "chapter") return `<div class="chapter">${esc(e.text)}</div>`;
+    if (e.type === "narrator") return `<p class="entry entry-narrator">${esc(e.text)}</p>`;
+    if (e.type === "player-act") return `<div class="entry entry-player-act"><span class="who">🎬 ${esc(e.speaker)} 的行動</span>${esc(e.text)}</div>`;
+    if (e.type === "player-say") return `<div class="entry entry-player-say"><span class="who">💬 ${esc(e.speaker)}</span>「${esc(e.text)}」</div>`;
+    if (e.type === "npc") return `<div class="entry entry-npc"><div class="avatar">${esc(e.avatar || (e.speaker || "?")[0])}</div><div class="bubble"><div class="who">${esc(e.speaker)}<small>${esc(e.role || "")}</small></div>「${esc(e.text)}」</div></div>`;
+    if (e.type === "event") return `<div class="entry entry-event"><div class="event-title">${esc(e.title || "事件")}</div>${esc(e.text)}</div>`;
+    return `<div class="entry entry-system">${esc(e.text)}</div>`;
+  }
+
+  function renderLog(scrollToBottom) {
+    const log = $("story-log");
+    log.innerHTML = state.log.map(entryHtml).join("");
+    if (scrollToBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderSide() {
+    const era = eraOf(state), p = state.player;
+    $("identity-body").innerHTML = `
+      <div class="identity-name">${esc(p.name)} <span style="font-size:13px;color:var(--ink-soft)">${p.age} 歲</span></div>
+      <div class="identity-line">身份：${esc(p.background)}</div>
+      ${p.personality ? `<div class="identity-line">性格：${esc(p.personality)}</div>` : ""}
+      ${p.appearance ? `<div class="identity-line">外貌：${esc(p.appearance)}</div>` : ""}
+      ${p.goals ? `<div class="identity-line">🎯 目標：${esc(p.goals)}</div>` : ""}
+      ${p.backstory ? `<div class="identity-line">背景：${esc(p.backstory)}</div>` : ""}
+      <div class="identity-line">勢力：${esc(p.org)}（估值 ${fmt(p.companyValue)} ${era.currency}）</div>
+      ${p.assets ? `<div class="identity-line">資產：${esc(p.assets)}</div>` : ""}
+      <div class="identity-line">已簽合約：${p.dealsSigned} 份</div>
+      <div class="identity-line identity-world">🌍 「${esc(state.world.name)}」${state.world.background ? "：" + esc(state.world.background) : ""}</div>`;
+
+    $("npc-body").innerHTML = allNpcs(state).map(n => {
+      const st = state.npcs[n.id];
+      const loc = locationDef(state, n.location);
+      return `<div class="npc-row">
+        <div class="avatar">${esc(n.avatar)}</div>
+        <div class="npc-meta">
+          <div class="npc-name">${esc(n.name)} <span class="npc-role">${esc(n.role)}</span></div>
+          <div class="npc-role">${n.relationship ? "💞 " + esc(n.relationship) + " · " : ""}${n.personality ? esc(n.personality) + " · " : ""}${st.met ? "📍 " + esc(loc.name) + " · " + st.mood : "尚未相遇 · 📍 " + esc(loc.name)}</div>
+          <div class="trust-bar"><i style="width:${st.trust}%""></i></div>
+        </div>
+        <div class="trust-num">${st.trust}</div>
+      </div>`;
+    }).join("");
+
+    $("inventory-body").innerHTML = state.inventory.length
+      ? `<div class="item-grid">${state.inventory.map(i => `
+          <button type="button" class="item-card" data-item="${i.id}" title="點擊使用">
+            ${i.qty > 1 ? `<span class="item-qty">×${i.qty}</span>` : ""}
+            <div class="item-icon">${i.icon}</div>
+            <div class="item-name">${esc(i.name)}</div>
+            <div class="item-desc">${esc(i.desc)}</div>
+          </button>`).join("")}</div>`
+      : `<div class="empty-note">背包是空的，去探索吧</div>`;
+    document.querySelectorAll("[data-item]").forEach(el => {
+      el.addEventListener("click", () => {
+        pushLog(state, "player-act", state.player.name, `使用${eraOf(state).items[el.dataset.item].name}`);
+        useItem(state, el.dataset.item);
+        advanceTime(state, 1);
+        afterAction();
+      });
+    });
+
+    const statusLabel = { pending: ["待處理", "st-pending"], signed: ["已簽署", "st-signed"], rejected: ["已拒絕", "st-rejected"] };
+    $("documents-body").innerHTML = state.documents.length
+      ? state.documents.map(d => `
+          <button type="button" class="doc-row" data-doc="${d.id}">
+            <span class="doc-icon">${d.type === "合約" ? "📜" : d.type === "書信" ? "✉️" : d.type === "婚書" ? "💌" : d.type === "地契" ? "🏠" : "📄"}</span>
+            <span>
+              <div class="doc-title">《${esc(d.title)}》</div>
+              <div class="doc-meta">${d.type} · 來自 ${esc(d.from)}${d.deal !== "none" ? " · " + fmt(d.amount) + " " + era.currency : ""}</div>
+            </span>
+            <span class="doc-status ${statusLabel[d.status][1]}">${statusLabel[d.status][0]}</span>
+          </button>`).join("")
+      : `<div class="empty-note">文件匣是空的</div>`;
+    document.querySelectorAll("[data-doc]").forEach(el => {
+      el.addEventListener("click", () => openDocument(el.dataset.doc));
+    });
+
+    $("quests-body").innerHTML = state.quests.map(q => `
+      <div class="quest-row ${q.done ? "done" : ""}">
+        <div class="q-title">${q.done ? "✅" : "🎯"} ${esc(q.title)} <span style="float:right;color:#7a5514">${fmt(Math.min(q.progress, q.goal))} / ${fmt(q.goal)}</span></div>
+        <div class="q-desc">${esc(q.desc)}（獎勵：${esc(q.rewardText)}）</div>
+      </div>`).join("");
+  }
+
+  function renderChips() {
+    const era = eraOf(state);
+    const chips = [];
+    chips.push({ label: "👀 查看四周", act: "查看四周" });
+    chips.push({ label: "🔍 調查四周", act: "調查四周" });
+    if (pendingDocs(state).length) chips.push({ label: "🗂️ 查看文件", act: "查看文件" });
+    const here = presentNpcs(state);
+    if (here.length) chips.push({ label: `💬 跟${here[0].name}說話`, say: true });
+    era.locations.filter(l => l.id !== state.locationId).slice(0, 3).forEach(l =>
+      chips.push({ label: `${l.icon} 前往${l.name}`, act: `前往${l.name}` }));
+    chips.push({ label: "💼 " + era.workVerb, act: era.workVerb });
+    chips.push({ label: "😴 休息", act: "休息" });
+    chips.push({ label: "✏️ 改人設／背景", persona: true });
+    $("quick-chips").innerHTML = chips.map((c, i) =>
+      `<button type="button" class="chip" data-chip="${i}">${esc(c.label)}</button>`).join("");
+    document.querySelectorAll("[data-chip]").forEach(el => {
+      el.addEventListener("click", () => {
+        const c = chips[Number(el.dataset.chip)];
+        if (c.say) { setMode("say"); $("player-input").focus(); return; }
+        if (c.persona) { openPersonaEditor(); return; }
+        submitInput(c.act, "act");
+      });
+    });
+  }
+
+  function renderAll(scroll) {
+    renderStats(); renderScene(); renderLog(scroll); renderSide(); renderChips();
+  }
+  function afterAction() {
+    renderAll(true);
+    saveGame(state);
+    if (openDocId) openDocument(openDocId, true);
+  }
+
+  /* ── 文件紙面 ── */
+  function openDocument(docId, keepOpen) {
+    const doc = state.documents.find(d => d.id === docId);
+    if (!doc) return;
+    openDocId = docId;
+    const era = eraOf(state);
+    const statusText = { pending: "待處理", signed: "已簽署生效", rejected: "已拒絕" }[doc.status];
+    $("doc-content").innerHTML = `
+      <div style="text-align:center"><span class="doc-type-tag">${esc(doc.type)}</span></div>
+      <h2 class="doc-h">${esc(doc.title)}</h2>
+      <div class="doc-from">來自 ${esc(doc.from)} · 第 ${doc.dayReceived} 天送達 · ${statusText}</div>
+      <div class="doc-body">${esc(doc.body)}</div>
+      <div class="doc-terms"><h4>📋 條款明細</h4><ul>${doc.terms.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
+      ${doc.deal !== "none" ? `<div class="doc-amount">${doc.deal === "income" ? "對方支付你" : "你需支付"}：${fmt(doc.amount)} ${era.currency}${doc.amount !== doc.originalAmount ? ` <span style="font-size:13px;color:var(--ink-soft)">（原價 ${fmt(doc.originalAmount)}，已談判）</span>` : ""}</div>` : ""}
+      <div class="doc-sign-row">
+        <div>立約人：${esc(doc.from)}<br>相對人：${esc(state.player.name)}（${esc(state.player.org)}）</div>
+        <div class="doc-seal ${doc.status === "signed" ? "signed" : ""}">${doc.status === "signed" ? "已簽署" : doc.status === "rejected" ? "已拒絕" : esc(state.player.org)}</div>
+      </div>`;
+    const actions = $("doc-actions");
+    if (doc.status === "pending") {
+      actions.innerHTML = `
+        <button type="button" class="btn btn-sign" id="doc-sign">✍️ 簽署${doc.deal !== "none" ? "（" + fmt(doc.amount) + " " + era.currency + "）" : ""}</button>
+        ${doc.deal !== "none" ? `<button type="button" class="btn btn-gold" id="doc-negotiate">🤝 談判議價</button>` : ""}
+        <button type="button" class="btn btn-reject" id="doc-reject">🚫 拒絕</button>`;
+      $("doc-sign").addEventListener("click", () => {
+        pushLog(state, "player-act", state.player.name, `簽署《${doc.title}》`);
+        signDocument(state, doc);
+        advanceTime(state, 1);
+        closeDocument(); afterAction();
+        toast(doc.status === "signed" ? "✍️ 文件已簽署生效" : "⚠️ 無法簽署，請查看劇情提示");
+      });
+      const negBtn = $("doc-negotiate");
+      if (negBtn) negBtn.addEventListener("click", () => {
+        closeDocument();
+        startNegotiation(state, doc);
+        setMode("say");
+        afterAction();
+        $("player-input").focus();
+        toast("🤝 談判開始：用說話模式出價");
+      });
+      $("doc-reject").addEventListener("click", () => {
+        pushLog(state, "player-act", state.player.name, `拒絕《${doc.title}》`);
+        rejectDocument(state, doc);
+        advanceTime(state, 1);
+        closeDocument(); afterAction();
+      });
+    } else {
+      actions.innerHTML = `<button type="button" class="btn" data-close-doc>關閉</button>`;
+      actions.querySelector("[data-close-doc]").addEventListener("click", closeDocument);
+    }
+    $("doc-modal").classList.remove("hidden");
+  }
+  function closeDocument() {
+    openDocId = null;
+    $("doc-modal").classList.add("hidden");
+  }
+
+
+  /* ── 人設／背景編輯器 ── */
+  let personaNpcDrafts = {}; // id -> 尚未套用的 NPC 編輯，換人時先暫存
+  let personaNpcCurrent = null;
+
+  function fillNpcEditor(id) {
+    personaNpcCurrent = id;
+    const base = npcDef(state, id);
+    const d = Object.assign({}, base, personaNpcDrafts[id] || {});
+    $("p-npc-select").value = id;
+    $("p-npc-name").value = d.name || "";
+    $("p-npc-role").value = d.role || "";
+    $("p-npc-personality").value = d.personality || "";
+    $("p-npc-relationship").value = d.relationship || "";
+    $("p-npc-appearance").value = d.appearance || "";
+    $("p-npc-goals").value = d.goals || "";
+    $("p-npc-secret").value = d.secret || "";
+  }
+  function stashNpcEditor() {
+    if (!personaNpcCurrent) return;
+    personaNpcDrafts[personaNpcCurrent] = {
+      name: $("p-npc-name").value.trim(),
+      role: $("p-npc-role").value.trim(),
+      personality: $("p-npc-personality").value.trim(),
+      relationship: $("p-npc-relationship").value.trim(),
+      appearance: $("p-npc-appearance").value.trim(),
+      goals: $("p-npc-goals").value.trim(),
+      secret: $("p-npc-secret").value.trim(),
+    };
+  }
+  function openPersonaEditor() {
+    if (!state) return;
+    migrateState(state);
+    const era = eraOf(state), p = state.player;
+    personaNpcDrafts = {}; personaNpcCurrent = null;
+    $("p-name").value = p.name; $("p-age").value = p.age;
+    $("p-background").value = p.background;
+    $("p-personality").value = p.personality || "";
+    $("p-appearance").value = p.appearance || "";
+    $("p-goals").value = p.goals || "";
+    $("p-backstory").value = p.backstory || "";
+    $("p-org").value = p.org;
+    $("p-money").value = p.money;
+    $("p-currency").textContent = era.currency;
+    $("p-assets").value = p.assets || "";
+    $("p-world-name").value = state.world.name;
+    $("p-world-background").value = state.world.background || "";
+    $("p-npc-select").innerHTML = allNpcs(state).map(n =>
+      `<option value="${n.id}">${esc(n.name)}（${esc(n.role)}）</option>`).join("");
+    fillNpcEditor(allNpcs(state)[0].id);
+    $("persona-modal").classList.remove("hidden");
+  }
+  function closePersonaEditor() { $("persona-modal").classList.add("hidden"); }
+
+  /* ── 輸入 ── */
+  function setMode(m) {
+    mode = m;
+    $("mode-act").classList.toggle("active", m === "act");
+    $("mode-say").classList.toggle("active", m === "say");
+    $("player-input").placeholder = m === "say"
+      ? "逐字輸入你說出口的台詞，例如：這批貨我出八千，成交嗎？"
+      : "輸入你想做的事，例如：走向書桌，拿起那封信仔細看";
+    $("input-hint").textContent = m === "say"
+      ? "說話模式：你打的每個字都是你親口說的台詞，NPC 會直接回應。出價、表白、威脅、道歉都可以。"
+      : "行動模式：描述你做什麼。切換「說話」則是逐字說出你的台詞。Enter 送出、Shift+Enter 換行。";
+  }
+  function submitInput(text, forceMode) {
+    if (!state) return;
+    processInput(state, text, forceMode || mode);
+    afterAction();
+  }
+
+  /* ── 事件綁定 ── */
+  document.addEventListener("DOMContentLoaded", () => {
+    renderEraCards(); renderPresets(); showSetup();
+
+    $("setup-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const era = ERAS[selectedEra];
+      const s = createGame({
+        era: selectedEra,
+        name: $("f-name").value.trim() || "無名氏",
+        age: Number($("f-age").value) || 25,
+        background: $("f-background").value.trim() || era.backgrounds[0],
+        org: $("f-org").value.trim() || era.orgDefault,
+        money: Number($("f-money").value),
+        assets: $("f-assets").value.trim(),
+        personality: $("f-personality").value.trim(),
+        appearance: $("f-appearance").value.trim(),
+        goals: $("f-goals").value.trim(),
+        backstory: $("f-backstory").value.trim(),
+        worldName: $("f-world-name").value.trim(),
+        worldBackground: $("f-world-background").value.trim(),
+      });
+      startGame(s);
+      toast("📖 你睜開了眼睛——故事開始");
+    });
+    $("btn-continue").addEventListener("click", () => {
+      const saved = loadGame();
+      if (saved) startGame(saved);
+    });
+    $("btn-new-game").addEventListener("click", () => {
+      localStorage.removeItem(SAVE_KEY);
+      showSetup();
+      toast("舊存檔已捨棄，重新設定身份吧");
+    });
+
+    $("mode-act").addEventListener("click", () => setMode("act"));
+    $("mode-say").addEventListener("click", () => setMode("say"));
+    $("btn-send").addEventListener("click", () => {
+      const v = $("player-input").value;
+      if (!v.trim()) return;
+      $("player-input").value = "";
+      submitInput(v);
+    });
+    $("player-input").addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        $("btn-send").click();
+      }
+    });
+
+    $("btn-save").addEventListener("click", () => {
+      toast(state && saveGame(state) ? "💾 已存檔（進度也自動保存）" : "存檔失敗");
+    });
+    $("btn-load").addEventListener("click", () => {
+      const saved = loadGame();
+      if (saved) { startGame(saved); toast("📂 已讀取存檔"); }
+      else toast("沒有找到存檔");
+    });
+    $("btn-restart").addEventListener("click", () => {
+      if (confirm("確定要捨棄目前進度，重新穿書嗎？")) {
+        localStorage.removeItem(SAVE_KEY);
+        state = null;
+        showSetup();
+      }
+    });
+
+    $("btn-persona").addEventListener("click", openPersonaEditor);
+    $("btn-persona-side").addEventListener("click", openPersonaEditor);
+    document.querySelectorAll("[data-close-persona]").forEach(el =>
+      el.addEventListener("click", closePersonaEditor));
+    $("p-npc-select").addEventListener("change", e => {
+      stashNpcEditor();
+      fillNpcEditor(e.target.value);
+    });
+    $("p-npc-reset").addEventListener("click", () => {
+      if (!personaNpcCurrent) return;
+      personaNpcDrafts[personaNpcCurrent] = { reset: true };
+      const base = eraOf(state).npcs.find(n => n.id === personaNpcCurrent);
+      $("p-npc-name").value = base.name;
+      $("p-npc-role").value = base.role;
+      $("p-npc-personality").value = base.personality;
+      $("p-npc-relationship").value = DEFAULT_RELATIONSHIPS[base.id] || "";
+      $("p-npc-appearance").value = "";
+      $("p-npc-goals").value = "";
+      $("p-npc-secret").value = base.secret;
+      toast("↺ 已還原為原設定，按「套用新設定」後生效");
+    });
+    $("persona-form").addEventListener("submit", e => {
+      e.preventDefault();
+      if (!state) return;
+      stashNpcEditor();
+      // reset 標記優先；其餘草稿直接作為覆寫
+      const npcs = {};
+      Object.keys(personaNpcDrafts).forEach(id => { npcs[id] = personaNpcDrafts[id]; });
+      applyPersonaEdit(state, {
+        player: {
+          name: $("p-name").value, age: Number($("p-age").value),
+          background: $("p-background").value,
+          personality: $("p-personality").value,
+          appearance: $("p-appearance").value,
+          goals: $("p-goals").value,
+          backstory: $("p-backstory").value,
+          org: $("p-org").value,
+          money: Number($("p-money").value),
+          assets: $("p-assets").value,
+        },
+        world: { name: $("p-world-name").value, background: $("p-world-background").value },
+        npcs,
+      });
+      closePersonaEditor();
+      afterAction();
+      toast("✏️ 人設／背景已更新，立刻生效");
+    });
+
+    $("btn-help").addEventListener("click", () => $("help-modal").classList.remove("hidden"));
+    document.querySelectorAll("[data-close-help]").forEach(el =>
+      el.addEventListener("click", () => $("help-modal").classList.add("hidden")));
+    document.querySelectorAll("[data-close-doc]").forEach(el =>
+      el.addEventListener("click", closeDocument));
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape") { closeDocument(); closePersonaEditor(); $("help-modal").classList.add("hidden"); }
+    });
+  });
+}
+
+/* Node 測試匯出 */
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, pendingDocs, applyPersonaEdit, migrateState, npcDef, allNpcs, makeDocument };
+}
