@@ -72,6 +72,22 @@ try {
   ok(raw.includes("scrypt:") && !raw.includes("secret1"), "密碼以 scrypt 雜湊保存、無明文");
   ok(!raw.includes(token2), "token 只存雜湊");
 
+  // 多本書：各自獨立雲端存檔
+  const bookA = { version: 4, bookId: "book-a", bookTitle: "別墅人生", eraId: "modern", day: 2, savedAt: 4000, player: { name: "云卿", money: 500000 } };
+  const bookB = { version: 4, bookId: "book-b", bookTitle: "侯門風雲", eraId: "ancient", day: 9, savedAt: 4000, player: { name: "阿卿", money: 5000 } };
+  r = await call("PUT", "/api/save", { save: bookA, bookId: "book-a", version: 4, updatedAt: 4000 }, token2);
+  ok(r.status === 200 && r.json.bookId === "book-a", "上傳第一本書");
+  r = await call("PUT", "/api/save", { save: bookB, bookId: "book-b", version: 4, updatedAt: 4000 }, token2);
+  ok(r.status === 200, "上傳第二本書");
+  r = await call("GET", "/api/books", null, token2);
+  ok(r.status === 200 && r.json.books.length >= 2, "書架列表列出多本書");
+  r = await call("GET", "/api/save?bookId=book-a", null, token2);
+  ok(r.json.save.player.money === 500000, "讀第一本不被第二本覆蓋");
+  r = await call("DELETE", "/api/save?bookId=book-b", null, token2);
+  ok(r.status === 200, "刪除單本書");
+  r = await call("GET", "/api/save?bookId=book-a", null, token2);
+  ok(r.json.save && r.json.save.bookTitle === "別墅人生", "刪一本不影響另一本");
+
   r = await call("DELETE", "/api/save", null, token2);
   ok(r.status === 200, "刪除雲端存檔");
   r = await call("GET", "/api/save", null, token2);

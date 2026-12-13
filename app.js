@@ -327,8 +327,15 @@ function migrateState(state) {
   if (state.world.background == null) state.world.background = era.desc;
   if (!state.npcPersonas || typeof state.npcPersonas !== "object") state.npcPersonas = {};
   if (!state.flags) state.flags = {};
+  if (p.housing == null) p.housing = "";
+  if (p.housingText == null) p.housingText = "";
+  if (!state.bookId) state.bookId = "book-default";
+  if (!state.bookTitle) state.bookTitle = (state.world && state.world.name) || era.name;
+  if (!state.threads || typeof state.threads !== "object") state.threads = {};
   if (!state.savedAt) state.savedAt = 0; // v3：存檔時間戳，雲端合併以新者勝
-  state.version = 3;
+  state.version = 4;
+  state.facts = parseWorldFacts(state);
+  ensureThreads(state);
   return state;
 }
 
@@ -343,7 +350,7 @@ function applyPersonaEdit(state, edit) {
     const p = state.player, e = edit.player;
     if (e.name != null && cleanText(e.name, 12)) { if (cleanText(e.name, 12) !== p.name) changes.push(`你的名字改為「${cleanText(e.name, 12)}」`); p.name = cleanText(e.name, 12); }
     if (e.age != null && isFinite(Number(e.age))) p.age = clamp(Math.round(Number(e.age)), 10, 90);
-    ["background", "personality", "appearance", "goals", "org", "assets"].forEach(k => {
+    ["background", "personality", "appearance", "goals", "org", "assets", "housing", "housingText"].forEach(k => {
       if (e[k] != null) p[k] = cleanText(e[k], k === "background" || k === "goals" || k === "assets" ? 120 : 80);
     });
     if (e.backstory != null) p.backstory = cleanText(e.backstory, 400);
@@ -384,8 +391,9 @@ function applyPersonaEdit(state, edit) {
         changes.push(`你與${after.name}的關係改為「${after.relationship}」`);
     });
   }
+  refreshWorldFacts(state);
   const p = state.player;
-  const summary = [`你如今是${p.name}，${p.age}歲，${p.background}`];
+  const summary = [`你如今是${p.name}，${p.age}歲，${p.background}`, factsSummary(state)];
   if (p.personality) summary.push(`性格：${p.personality}`);
   if (p.appearance) summary.push(`外貌：${p.appearance}`);
   if (p.goals) summary.push(`目標：${p.goals}`);
@@ -427,6 +435,163 @@ function playerPersonaLine(state, npc) {
   return s;
 }
 
+
+/* ───────────────────────── 設定錄入：事實解析（住所/資產/身份真的驅動世界） ─────────────────────────
+   使用者寫的背景、資產、住所會被解析成 state.facts，地點、NPC 角色、開場、
+   事件與文件都依 facts 調整。例如設定「我有別墅」→ 家就是別墅、沒有房東；
+   設定「租屋」才保留出租屋與房東。改人設時重新解析、立刻生效。 */
+const HOUSING_LABELS = { villa:"別墅", mansion:"豪宅／莊園", apartment:"自有公寓", rental:"出租屋", dorm:"宿舍／客棧房間", palace:"府邸／宮苑", sect:"門派住所", inn:"客棧房間" };
+function factText(state) {
+  const p = state.player || {};
+  return [p.housingText, p.background, p.assets, p.backstory, p.goals, p.org,
+    state.world && state.world.background].filter(Boolean).join("；");
+}
+function hasFact(text, re) {
+  // 否定句不算擁有：「沒有別墅」「不是房東」不觸發
+  const m = text.match(re);
+  if (!m) return false;
+  const before = text.slice(Math.max(0, m.index - 6), m.index);
+  return !/(沒有|沒|無|不是|並非|不住|未有)$/.test(before.trim());
+}
+function parseWorldFacts(state) {
+  const p = state.player || {};
+  const text = factText(state);
+  const explicit = cleanText(p.housing, 20);
+  let housing = explicit || "";
+  if (!housing) {
+    if (hasFact(text, /別墅|獨棟|透天|villa/i)) housing = "villa";
+    else if (hasFact(text, /豪宅|莊園|大宅|宅邸|mansion/i)) housing = "mansion";
+    else if (hasFact(text, /府邸|王府|侯府|宮苑|皇宮/)) housing = "palace";
+    else if (hasFact(text, /山莊|門派|宗門/)) housing = "sect";
+    else if (hasFact(text, /出租屋|租房|租屋|租的|房東|套房|雅房/)) housing = "rental";
+    else if (hasFact(text, /宿舍|客棧|旅館|酒店房間/)) housing = "dorm";
+    else if (hasFact(text, /公寓|大平層|自己的房子|自有住宅|買了房|有房|住家|住宅/)) housing = "apartment";
+  }
+  const era = ERAS[state.eraId] || ERAS.ancient;
+  if (!housing) housing = state.eraId === "modern" ? "rental" : state.eraId === "business" ? "villa" : state.eraId === "wuxia" ? "inn" : "palace";
+  const ownedHome = ["villa","mansion","apartment","palace","sect"].includes(housing);
+  const assets = [];
+  const assetRules = [
+    [/別墅|獨棟|透天/, "別墅"], [/豪宅|莊園/, "豪宅／莊園"], [/公寓|大平層/, "公寓"],
+    [/公司|集團|企業|工作室|商行|商鋪|鋪子|店面|門店/, "公司／產業"],
+    [/跑車|豪車|汽車|轎車|馬車|車子|名車/, "車輛"], [/股份|股權|股票/, "股份"],
+    [/土地|地契|田地|農場/, "土地"], [/存款|現金|基金|投資/, "存款／投資"],
+    [/玉佩|珠寶|首飾|古董/, "珠寶／信物"], [/秘籍|武功|劍|兵器/, "武學／兵器"],
+  ];
+  assetRules.forEach(([re, label]) => { if (hasFact(text, re) && !assets.includes(label)) assets.push(label); });
+  if (p.assets) cleanText(p.assets, 120).split(/[、，,；;]/).map(x => x.trim()).filter(Boolean)
+    .forEach(x => { if (!assets.some(a => x.includes(a) || a.includes(x))) assets.push(x); });
+  const money = Number(p.money) || 0;
+  const wealthTier = money >= era.moneyDefault * 20 ? "鉅富" : money >= era.moneyDefault * 5 ? "富裕"
+    : money >= era.moneyDefault ? "小康" : money > 0 ? "拮据" : "身無分文";
+  return {
+    housing, housingLabel: HOUSING_LABELS[housing] || housing, ownedHome,
+    hasVilla: housing === "villa" || housing === "mansion",
+    noLandlord: ownedHome || housing === "dorm" || housing === "inn",
+    hasCompany: assets.includes("公司／產業") || !!(p.org && p.org !== era.orgDefault) || /公司|集團|企業|商行|工作室/.test(text),
+    hasCar: assets.includes("車輛"), assets, wealthTier,
+    identityKeywords: [p.background, p.personality].filter(Boolean).join(" "),
+  };
+}
+function refreshWorldFacts(state) {
+  migrateState(state);
+  state.facts = parseWorldFacts(state);
+  return state.facts;
+}
+function homeLocationId(state) {
+  const ids = { modern:"home", business:"villa", ancient:"room", wuxia:"inn" };
+  return ids[state.eraId] || eraOf(state).locations[0].id;
+}
+function allLocations(state) {
+  const facts = state.facts || refreshWorldFacts(state);
+  const homeId = homeLocationId(state);
+  return eraOf(state).locations.map(loc => {
+    if (loc.id !== homeId) return loc;
+    const label = facts.housingLabel;
+    const names = { villa:"你的別墅", mansion:"你的豪宅／莊園", apartment:"你的公寓", rental:"你的出租屋",
+      dorm:"你的宿舍房間", palace:"你的府邸主院", sect:"你的門派住所", inn:"客棧房間" };
+    const descs = {
+      villa:"這是你自己的別墅：庭院、客廳、書房一應俱全，管家把一切打理得井井有條。沒有房東來敲門，這裡完全由你作主。",
+      mansion:"這是你自己的豪宅莊園，庭院深深、傭人往來。站在露台上，整片景色都屬於你。",
+      apartment:"這是你自己買下的公寓，鑰匙在你手裡，住得安心踏實，沒有房東催租。",
+      rental:"不大但溫馨的出租屋，桌上堆著計劃書和沒喝完的咖啡，房東偶爾會來關心你。",
+      dorm:"你的宿舍房間，簡單整潔，是你在這座城市落腳的地方。",
+      palace:"你的府邸主院，雕花門窗、丫鬟侍立，處處透著身份與規矩。",
+      sect:"你的門派住所，推窗見山，適合打坐練功、清靜修心。",
+      inn:"客棧房間，江湖人來人往，消息最是靈通。",
+    };
+    return Object.assign({}, loc, {
+      name: names[facts.housing] || loc.name,
+      desc: descs[facts.housing] || loc.desc,
+      icon: facts.hasVilla ? "🏡" : loc.icon,
+      keywords: Array.from(new Set([...(loc.keywords || []), "家", "回家", label, "別墅", "豪宅", "公寓", "住所"].filter(Boolean))),
+    });
+  });
+}
+function factsSummary(state) {
+  const f = state.facts || refreshWorldFacts(state);
+  const bits = [`住所：${f.housingLabel}${f.ownedHome ? "（自有，沒有房東）" : ""}`];
+  if (f.assets.length) bits.push(`資產：${f.assets.join("、")}`);
+  bits.push(`財力：${f.wealthTier}`);
+  if (f.hasCompany) bits.push(`名下產業：「${state.player.org}」`);
+  if (f.hasCar) bits.push("有自己的車輛，出行方便");
+  return bits.join("；");
+}
+
+/* ───────────────────────── 訊息串（可回覆、引用、已讀） ───────────────────────── */
+function ensureThreads(state) {
+  if (!state.threads || typeof state.threads !== "object") state.threads = {};
+  eraOf(state).npcs.forEach(n => { if (!Array.isArray(state.threads[n.id])) state.threads[n.id] = []; });
+  return state.threads;
+}
+function addThreadMessage(state, npcId, from, text, extra) {
+  ensureThreads(state);
+  if (!state.threads[npcId]) state.threads[npcId] = [];
+  const msg = Object.assign({
+    id: uid("msg"), npcId, from, text: String(text || ""),
+    day: state.day, period: state.period, ts: Date.now(),
+    status: from === "player" ? "sent" : "unread", quoteId: null, quoteText: null,
+  }, extra || {});
+  state.threads[npcId].push(msg);
+  if (state.threads[npcId].length > 200) state.threads[npcId] = state.threads[npcId].slice(-200);
+  return msg;
+}
+function unreadCount(state, npcId) {
+  ensureThreads(state);
+  const count = id => (state.threads[id] || []).filter(m => m.from === "npc" && m.status === "unread").length;
+  return npcId ? count(npcId) : Object.keys(state.threads).reduce((a, id) => a + count(id), 0);
+}
+function markThreadRead(state, npcId) {
+  ensureThreads(state);
+  (state.threads[npcId] || []).forEach(m => { if (m.from === "npc") m.status = "read"; });
+}
+/* 玩家傳訊息給某位 NPC（可引用回覆某則），NPC 會回覆並影響關係/劇情 */
+function sendMessage(state, npcId, text, quoteId) {
+  migrateState(state); ensureThreads(state);
+  const npc = npcDef(state, npcId);
+  const content = cleanText(text, 500);
+  if (!npc || !content) return null;
+  const quoted = quoteId ? (state.threads[npcId] || []).find(m => m.id === quoteId) : null;
+  const msg = addThreadMessage(state, npcId, "player", content,
+    quoted ? { quoteId: quoted.id, quoteText: quoted.text } : {});
+  msg.status = "read"; // 對方已讀（劇情上即時）
+  state.npcs[npcId].met = true;
+  pushLog(state, "player-say", state.player.name, content,
+    { threadNpcId: npcId, messageId: msg.id, quoteText: quoted ? quoted.text : null, noThread: true });
+  if (quoted) changeTrust(state, npcId, 2, "認真回覆訊息");
+  respondToSpeech(state, content, npcId);
+  advanceTime(state, 1);
+  checkQuests(state);
+  return msg;
+}
+function receiveMessage(state, npcId, text) {
+  const npc = npcDef(state, npcId);
+  if (!npc) return null;
+  const msg = addThreadMessage(state, npcId, "npc", text);
+  pushLog(state, "system", null, `📩 ${npc.name} 傳來訊息：「${text}」（點右側「訊息」可引用回覆）`);
+  return msg;
+}
+
 /* ───────────────────────── 建立遊戲 ───────────────────────── */
 let uidCounter = 1;
 function uid(prefix) { return prefix + "_" + (uidCounter++) + "_" + Math.floor(Math.random() * 1e6);}
@@ -435,7 +600,10 @@ function createGame(setup) {
 const era = ERAS[setup.era] || ERAS.ancient;
 const rngSeed = Math.floor(Math.random() * 1e9);
 const state = {
-version: 3, savedAt: Date.now(),
+version: 4, savedAt: Date.now(),
+bookId: setup.bookId || ("book-" + Date.now().toString(36) + Math.floor(Math.random()*1e6).toString(36)),
+bookTitle: cleanText(setup.bookTitle, 40) || cleanText(setup.worldName, 30) || era.name,
+threads: {}, facts: null,
 rngSeed, rngCalls: 0,
 eraId: era.id,
 player: {
@@ -448,6 +616,7 @@ goals: cleanText(setup.goals, 120),
 backstory: cleanText(setup.backstory, 400),
 org: setup.org || era.orgDefault,
 assets: setup.assets || "",
+housing: cleanText(setup.housing, 20), housingText: cleanText(setup.housingText, 80),
 money: Math.max(0, setup.money!= null? setup.money: era.moneyDefault),
 reputation: 50, health: 85, energy: 90,
 companyValue: Math.round((setup.money!= null? setup.money: era.moneyDefault) * 1.6),
@@ -463,6 +632,7 @@ locationId: era.locations[0].id,
 npcs: {}, inventory: [], documents: [], quests: [], log: [],
 negotiation: null, actionCount: 0, flags: {},
 };
+refreshWorldFacts(state); ensureThreads(state);
 era.npcs.forEach(n => {
 state.npcs[n.id] = { trust: n.trust, met: false, mood: "平靜"};
 });
@@ -479,7 +649,9 @@ state.quests = [
 { id: "q_rich", title: "財富自由之路", desc: "讓你的金錢達到起始金額的兩倍。", progress: state.player.money, goal: Math.max(1000, state.player.money * 2), done: false, rewardText: "聲望 +15"},
 ];
 pushLog(state, "chapter", null, "第一章 · 穿越");
-pushLog(state, "narrator", null, era.opening);
+pushLog(state, "narrator", null, state.facts && state.facts.hasVilla
+? era.opening + " 你如今住在自己的別墅裡，庭院安靜、管家已備好早餐——這裡沒有房東，只有屬於你的生活與野心。"
+: era.opening);
 pushLog(state, "narrator", null,
 `你如今的身份是：${state.player.name}，${state.player.age}歲，${state.player.background}。` +
 `你手握 ${fmt(state.player.money)} ${era.currency}，名下有「${state.player.org}」` +
@@ -490,7 +662,8 @@ pushLog(state, "narrator", null,
 (state.player.backstory? `你的背景故事：${state.player.backstory}`: ""));
 if (state.world.background && state.world.background !== era.desc)
 pushLog(state, "narrator", null, `這個世界「${state.world.name}」的背景是：${state.world.background}`);
-const loc = era.locations[0];
+pushLog(state, "system", null, "🏠 設定已錄入世界：" + factsSummary(state) + "。之後的地點、人物與事件都會依此發展。");
+const loc = locationDef(state, state.locationId);
 pushLog(state, "narrator", null, `${loc.desc}`);
 const here = npcsAt(state, loc.id);
 if (here.length) {
@@ -510,7 +683,17 @@ return mulberry(state.rngSeed + state.rngCalls * 7919)();
 function pick(state, arr) { return arr[Math.floor(rand(state) * arr.length)];}
 
 function pushLog(state, type, speaker, text, extra) {
-state.log.push(Object.assign({ type, speaker: speaker || null, text, day: state.day, period: state.period}, extra || {}));
+const entry = Object.assign({ id: uid("log"), type, speaker: speaker || null, text, day: state.day, period: state.period}, extra || {});
+state.log.push(entry);
+if (!entry.noThread && type === "npc" && speaker) {
+  const npc = allNpcs(state).find(n => n.name === speaker);
+  if (npc) { const m = addThreadMessage(state, npc.id, "npc", text); entry.messageId = m.id; entry.threadNpcId = npc.id; }
+}
+if (!entry.noThread && type === "player-say") {
+  const npcId = entry.threadNpcId || (state.negotiation && (state.documents.find(d => d.id === state.negotiation.docId) || {}).npcId)
+    || (presentNpcs(state)[0] && presentNpcs(state)[0].id);
+  if (npcId) { const m = addThreadMessage(state, npcId, "player", text, { status: "read" }); entry.messageId = m.id; entry.threadNpcId = npcId; }
+}
 if (state.log.length > 400) state.log = state.log.slice(-400);
 }
 function npcDef(state, id) {
@@ -522,19 +705,29 @@ if (!merged.relationship) merged.relationship = DEFAULT_RELATIONSHIPS[id] || "";
 if (!merged.appearance) merged.appearance = "";
 if (!merged.goals) merged.goals = "";
 merged.avatar = ov.avatar || (ov.name ? ov.name[0] : base.avatar);
-return merged;
+  // 設定一致性：自有住所就沒有房東——王阿姨改為社區鄰居、不再住你家
+  const facts = state.facts || parseWorldFacts(state);
+  if (id === "landlord" && facts.noLandlord && !ov.role) {
+    merged.role = "社區鄰居，熱心腸";
+    merged.location = "cafe";
+    merged.relationship = ov.relationship || "相熟的鄰居";
+    merged.greet = ["哎喲，你那別墅住得還舒服吧？有空來咖啡館坐坐。", "年輕人事業做得好，住處也氣派，阿姨替你高興。"];
+    merged.secret = "王阿姨名下其實有十幾套房，是隱形富婆，最近想找人合夥投資。";
+  }
+  if (id === "landlord" && !facts.noLandlord && !ov.relationship) merged.relationship = "房東";
+  return merged;
 }
 function allNpcs(state) { return eraOf(state).npcs.map(n => npcDef(state, n.id)); }
 function npcsAt(state, locationId) { return allNpcs(state).filter(n => n.location === locationId);}
 function presentNpcs(state) { return npcsAt(state, state.locationId);}
-function locationDef(state, id) { return eraOf(state).locations.find(l => l.id === id);}
+function locationDef(state, id) { return allLocations(state).find(l => l.id === id) || eraOf(state).locations[0]; }
 
 function addItem(state, itemId, qty, silent) {
 const def = eraOf(state).items[itemId];
 if (!def) return null;
 const existing = state.inventory.find(i => i.id === itemId);
 if (existing) existing.qty += (qty || 1);
-else state.inventory.push({ id: itemId, name: def.name, icon: def.icon, desc: def.desc, qty: qty || 1});
+else state.inventory.push({ id: itemId, name: def.name, icon: def.icon, desc: def.desc + (itemPowerText(itemId) ? " " + itemPowerText(itemId) : ""), qty: qty || 1});
 if (!silent) pushLog(state, "system", null, `🎒 獲得道具：${def.icon} ${def.name}`);
 return def;
 }
@@ -623,6 +816,7 @@ const tpl = pool.length? pick(state, pool): pick(state, era.docs);
 const doc = makeDocument(state, tpl);
 state.documents.unshift(doc);
 pushLog(state, "event", null, `📬 有人送來一份新文件：《${doc.title}》（來自 ${doc.from}），已放入文件匣。`, { title: "新文件送達"});
+if (doc.npcId) receiveMessage(state, doc.npcId, `文件《${doc.title}》我送到了，你看完記得回我——簽不簽、價錢怎麼談，都可以直接傳訊息跟我說。`);
 }
 }
 
@@ -677,7 +871,7 @@ pushLog(state, "system", null, "😰 你心神不寧，精力 -5。或許該調�
 }
 
 /* ───────────────────────── 文件與談判 ───────────────────────── */
-function signDocument(state, doc) {
+function signDocument(state, doc, signature) {
 const era = eraOf(state);
 if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
 if (doc.deal === "expense" && state.player.money < doc.amount) {
@@ -685,22 +879,28 @@ pushLog(state, "system", null, `⚠️ 你的金錢不足（需要 ${fmt(doc.amo
 return;
 }
 doc.status = "signed";
+doc.signedDay = state.day;
+doc.signedPeriod = PERIODS[state.period];
+if (signature && typeof signature === "string" && signature.startsWith("data:image/") && signature.length < 400000) {
+  doc.signature = signature;
+  doc.signer = state.player.name;
+}
 state.negotiation = null;
 const npc = npcDef(state, doc.npcId);
 if (doc.deal === "income") {
 state.player.money += doc.amount;
 state.player.passiveIncome += Math.round(doc.amount * 0.02);
 state.player.companyValue += Math.round(doc.amount * 0.5);
-pushLog(state, "narrator", null, `你提筆在《${doc.title}》上簽下名字，蓋上印鑑。${doc.from}露出滿意的笑容，款項很快到帳。`);
+pushLog(state, "narrator", null, `你親手在《${doc.title}》上簽下自己的名字，筆跡清晰，蓋上印鑑，合約即刻生效。${doc.from}露出滿意的笑容，款項很快到帳。`);
 pushLog(state, "system", null, `💰 入帳 +${fmt(doc.amount)} ${era.currency}（餘額 ${fmt(state.player.money)}）；每日被動收入增加。`);
 } else if (doc.deal === "expense") {
 state.player.money -= doc.amount;
 state.player.companyValue += Math.round(doc.amount * 1.3);
 state.player.passiveIncome += Math.round(doc.amount * 0.03);
-pushLog(state, "narrator", null, `你簽下《${doc.title}》，款項劃出。雖然心疼，但這一步棋，為「${state.player.org}」打開了新的局面。`);
+pushLog(state, "narrator", null, `你親手簽下《${doc.title}》，簽名落紙、印鑑蓋下，款項劃出。雖然心疼，但這一步棋，為「${state.player.org}」打開了新的局面。`);
 pushLog(state, "system", null, `💸 支出 -${fmt(doc.amount)} ${era.currency}（餘額 ${fmt(state.player.money)}）；公司估值與被動收入上升。`);
 } else {
-pushLog(state, "narrator", null, `你在《${doc.title}》上落了款。這一筆，寫下的是你親手選擇的命運。`);
+pushLog(state, "narrator", null, `你親手在《${doc.title}》上簽名落款，筆跡與印鑑俱全。這一筆，寫下的是你親手選擇的命運。`);
 state.player.reputation = clamp(state.player.reputation + 3, 0, 100);
 pushLog(state, "system", null, "⭐ 聲望 +3");
 }
@@ -820,41 +1020,102 @@ pushLog(state, "system", null, "⚠️ 出價遠低於對方底線。把價格�
 return true;
 }
 
-/* ───────────────────────── 道具 ───────────────────────── */
+/* ───────────────────────── 道具（強力、用途明確） ─────────────────────────
+   每件道具都有看得見的大效果：大筆金錢／聲望躍升／全恢復／情報＋談判籌碼／
+   好感大漲／被動收入。信物類保留但每天只能發揮一次，避免無限刷。 */
+const ITEM_POWER = {
+  jade:{power:"效果：聲望+18、在場好感+12，談判中亮出可壓對方底線",rep:18,trust:12,leverage:true},
+  scroll:{power:"效果：健康與精力全恢復、聲望+6",full:true,rep:6},
+  token:{power:"效果：聲望+20、調動人手得情報，談判籌碼",rep:20,secret:true,leverage:true},
+  herb:{power:"效果：健康全恢復、精力+40（或賣出大價錢）",full:true,energy:40,moneyMul:0.35},
+  silver:{power:"效果：兌現大筆銀子（約起始資金 60%）",moneyMul:0.6},
+  letter_item:{power:"效果：掌握關鍵秘密＋談判籌碼，聲望+12",secret:true,rep:12,leverage:true},
+  wine:{power:"效果：在場全員好感+18、精力恢復",trustAll:18,energy:25},
+  phone:{power:"效果：人脈全開——全員好感+6、聲望+10、得情報",trustAll:6,rep:10,secret:true},
+  key:{power:"效果：回家好好休息，健康精力全恢復",full:true},
+  contract_file:{power:"效果：發現有利條款——談判籌碼＋聲望+12",secret:true,rep:12,leverage:true},
+  coffee_card:{power:"效果：請客談事，在場全員好感+16",trustAll:16,energy:15},
+  lottery:{power:"效果：中大獎！約起始資金 80%",moneyMul:0.8},
+  usb:{power:"效果：關鍵證據——聲望+18、談判必勝籌碼、得秘密",rep:18,secret:true,leverage:true},
+  seal:{power:"效果：公章一蓋，聲望+20、公司估值大漲，談判籌碼",rep:20,valueMul:0.25,leverage:true},
+  report:{power:"效果：看穿財務貓膩——得秘密＋談判籌碼，聲望+12",secret:true,rep:12,leverage:true},
+  shares:{power:"效果：話語權大增，聲望+25、被動收入提升",rep:25,passiveMul:0.03},
+  wine2:{power:"效果：會所破冰，在場全員好感+18",trustAll:18},
+  cash:{power:"效果：海外資金到帳，約起始資金 70%",moneyMul:0.7},
+  evidence:{power:"效果：翻盤證據——得秘密、聲望+18、談判籌碼",secret:true,rep:18,leverage:true},
+  sword:{power:"效果：劍光震懾，聲望+18、在場好感+8",rep:18,trust:8},
+  map:{power:"效果：找到寶藏線索——得秘密＋一筆橫財",secret:true,moneyMul:0.3},
+  manual:{power:"效果：功力大進，健康精力全恢復、聲望+12",full:true,rep:12},
+  pill:{power:"效果：療傷聖藥，健康精力全恢復",full:true},
+  silver2:{power:"效果：兌現酬金，約起始資金 60%",moneyMul:0.6},
+  wine3:{power:"效果：江湖豪氣，在場全員好感+18、精力恢復",trustAll:18,energy:25},
+};
+function itemPowerText(itemId){ const pw=ITEM_POWER[itemId]; return pw?pw.power:""; }
+function revealSecret(state){
+  const unmet=allNpcs(state).filter(n=>!state.flags["secret_"+n.id]);
+  if(unmet.length){ const n=pick(state,unmet); state.flags["secret_"+n.id]=true;
+    pushLog(state,"event",null,`🔍 你掌握了${n.name}的秘密：${n.secret}`,{title:"掌握關鍵情報"}); return n; }
+  pushLog(state,"system",null,"🔍 你手上的情報已足以看清全局，沒人敢小看你。"); return null;
+}
 function useItem(state, itemId) {
 const era = eraOf(state);
 const inv = state.inventory.find(i => i.id === itemId);
 const def = era.items[itemId];
 if (!inv ||!def) { pushLog(state, "system", null, "你沒有這個道具。"); return;}
+const keepers = ["jade", "token", "key", "phone", "seal", "sword"];
+const pw = ITEM_POWER[itemId] || {};
+if (keepers.includes(itemId)) {
+  const flag = "keeper_" + itemId + "_day";
+  if (state.flags[flag] === state.day) {
+    pushLog(state, "system", null, `「${def.name}」今天已經發揮過作用了，明天再用吧。（信物每天可用一次）`);
+    return;
+  }
+  state.flags[flag] = state.day;
+}
 pushLog(state, "narrator", null, def.useText);
 const p = state.player;
-if (def.effect === "health") { p.health = clamp(p.health + def.value, 0, 100); pushLog(state, "system", null, `❤️ 健康 +${def.value}（目前 ${p.health}）`);}
-else if (def.effect === "energy") { p.energy = clamp(p.energy + def.value, 0, 100); pushLog(state, "system", null, `⚡ 精力 +${def.value}（目前 ${p.energy}）`);}
-else if (def.effect === "rep") { p.reputation = clamp(p.reputation + def.value, 0, 100); pushLog(state, "system", null, `⭐ 聲望 +${def.value}（目前 ${p.reputation}）`);}
-else if (def.effect === "money") { p.money += def.value; pushLog(state, "system", null, `💰 +${fmt(def.value)} ${era.currency}（餘額 ${fmt(p.money)}）`);}
-else if (def.effect === "contact") {
-const here = presentNpcs(state);
-if (here.length) { changeTrust(state, here[0].id, def.value, "用心聯絡");}
-else { p.reputation = clamp(p.reputation + 3, 0, 100); pushLog(state, "system", null, "⭐ 聲望 +3（你的人脈網悄悄擴大）");}
-} else if (def.effect === "gift") {
-const here = presentNpcs(state);
-if (here.length) changeTrust(state, here[0].id, def.value, "氣氛融洽");
-else { p.energy = clamp(p.energy + 8, 0, 100); pushLog(state, "system", null, "⚡ 精力 +8");}
-} else if (def.effect === "secret") {
-const unmet = allNpcs(state).filter(n =>!state.flags["secret_" + n.id]);
-if (unmet.length) {
-const n = pick(state, unmet);
-state.flags["secret_" + n.id] = true;
-pushLog(state, "event", null, `🔍 你得知了${n.name}的秘密：${n.secret}`, { title: "掌握情報"});
-p.reputation = clamp(p.reputation + 4, 0, 100);
-pushLog(state, "system", null, "⭐ 聲望 +4（情報就是力量）");
-} else {
-p.reputation = clamp(p.reputation + 4, 0, 100);
-pushLog(state, "system", null, "⭐ 聲望 +4");
+const gains = [];
+if (pw.full) { p.health = 100; p.energy = 100; gains.push("❤️ 健康與 ⚡ 精力全恢復"); }
+if (pw.energy && !pw.full) { p.energy = clamp(p.energy + pw.energy, 0, 100); gains.push(`⚡ 精力 +${pw.energy}`); }
+if (pw.rep) { p.reputation = clamp(p.reputation + pw.rep, 0, 100); gains.push(`⭐ 聲望 +${pw.rep}（目前 ${p.reputation}）`); }
+if (pw.moneyMul) { const gain = Math.max(def.value||0, Math.round(era.moneyDefault * pw.moneyMul));
+  p.money += gain; gains.push(`💰 +${fmt(gain)} ${era.currency}（餘額 ${fmt(p.money)}）`); }
+if (pw.valueMul) { const gain = Math.round(Math.max(p.companyValue, era.moneyDefault) * pw.valueMul);
+  p.companyValue += gain; gains.push(`🏢 「${p.org}」估值 +${fmt(gain)}`); }
+if (pw.passiveMul) { const gain = Math.max(20, Math.round(era.moneyDefault * pw.passiveMul));
+  p.passiveIncome += gain; gains.push(`🔁 每日被動收入 +${fmt(gain)}`); }
+if (pw.trustAll) { const here = presentNpcs(state);
+  if (here.length) here.forEach(n => changeTrust(state, n.id, pw.trustAll, "道具加持"));
+  else { allNpcs(state).slice(0,3).forEach(n => changeTrust(state, n.id, Math.round(pw.trustAll/2), "名聲遠播")); }
+  gains.push(`💗 好感大幅上升`); }
+if (pw.trust) { const here = presentNpcs(state);
+  if (here.length) changeTrust(state, here[0].id, pw.trust, "信物震懾");
+  gains.push(`💗 在場人物好感 +${pw.trust}`); }
+if (pw.secret) revealSecret(state);
+if (pw.leverage) {
+  state.flags.leverage = (state.flags.leverage || 0) + 1;
+  if (state.negotiation) {
+    const doc = state.documents.find(d => d.id === state.negotiation.docId);
+    if (doc && doc.deal !== "none") {
+      // 談判中亮籌碼：對方底線直接往你有利方向移動 15%
+      doc.limit = doc.deal === "income" ? Math.round(doc.limit * 1.15) : Math.round(doc.limit * 0.85);
+      const npc = npcDef(state, doc.npcId);
+      if (npc) npcSay(state, npc, "……你手裡居然有這個。好吧，價錢我們可以再談，我退一步。");
+      changeTrust(state, doc.npcId, 4, "見識你的籌碼");
+    }
+  }
+  gains.push("🃏 獲得談判籌碼（談判時亮出，對方底線退讓）");
 }
+// 舊 effect 欄位保底（新道具未登錄 ITEM_POWER 時）
+if (!ITEM_POWER[itemId]) {
+  if (def.effect === "health") p.health = clamp(p.health + def.value, 0, 100);
+  else if (def.effect === "energy") p.energy = clamp(p.energy + def.value, 0, 100);
+  else if (def.effect === "rep") p.reputation = clamp(p.reputation + def.value, 0, 100);
+  else if (def.effect === "money") p.money += def.value;
+  else if (def.effect === "secret") revealSecret(state);
+  gains.push("✨ 道具生效");
 }
-// 消耗型道具用完消失；信物類（玉佩/令牌/鑰匙/手機/公章/劍）保留
-const keepers = ["jade", "token", "key", "phone", "seal", "sword"];
+if (gains.length) pushLog(state, "system", null, gains.join("；"));
 if (!keepers.includes(itemId)) removeItem(state, itemId);
 checkQuests(state);
 }
@@ -864,7 +1125,7 @@ const inv = state.inventory.find(i => i.id === itemId);
 if (!inv) { pushLog(state, "system", null, "你沒有這個道具。"); return;}
 removeItem(state, itemId);
 pushLog(state, "narrator", null, `你把「${inv.name}」遞給${npc.name}。`);
-const gain = 10 + Math.floor(rand(state) * 8);
+const gain = 18 + Math.floor(rand(state) * 10);
 changeTrust(state, npc.id, gain, "收到禮物");
 pushLog(state, "npc", npc.name, pick(state, [
 "這……太貴重了。我收下，心意我記住了。",
@@ -877,7 +1138,7 @@ checkQuests(state);
 /* ───────────────────────── 移動與場景 ───────────────────────── */
 function travelTo(state, loc) {
 state.locationId = loc.id;
-pushLog(state, "narrator", null, `你來到。${loc.desc}`);
+pushLog(state, "narrator", null, `你來到${loc.name}。${loc.desc}`);
 const here = presentNpcs(state);
 if (here.length) {
 here.forEach(n => { state.npcs[n.id].met = true;});
@@ -897,7 +1158,7 @@ const here = presentNpcs(state);
 if (here.length) pushLog(state, "system", null, `👥 在場：${here.map(n => `${n.name}（${n.role}，好感 ${state.npcs[n.id].trust}）`).join("、")}`);
 const docs = pendingDocs(state);
 if (docs.length) pushLog(state, "system", null, `🗂️ 待處理文件：${docs.map(d => `《${d.title}》`).join("、")}`);
-pushLog(state, "system", null, `📍 可前往：${eraOf(state).locations.filter(l => l.id!== loc.id).map(l => l.name).join("、")}`);
+pushLog(state, "system", null, `📍 可前往：${allLocations(state).filter(l => l.id!== loc.id).map(l => l.name).join("、")}`);
 }
 
 function investigate(state) {
@@ -943,7 +1204,7 @@ pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});
 }
 
 /* 玩家說話後，在場 NPC（或談判對象）依關鍵字回應 */
-function respondToSpeech(state, text) {
+function respondToSpeech(state, text, targetNpcId) {
 const era = eraOf(state);
 const amount = parseAmount(text);
 
@@ -970,7 +1231,7 @@ npcSay(state, npc, `價錢的事，你給個數。現在是 ${fmt(doc.amount)} $
 return;
 }
 
-const here = presentNpcs(state);
+const here = targetNpcId ? [npcDef(state, targetNpcId)].filter(Boolean) : presentNpcs(state);
 if (!here.length) {
 pushLog(state, "narrator", null, "四下無人，你的話散在風裡。或許該去人多的地方走走。");
 return;
@@ -1171,7 +1432,7 @@ advanceTime(state, 1); maybeEvent(state); return state;
 }
 
 // ── 移動 ──
-const dest = era.locations.find(l => l.id!== state.locationId &&
+const dest = allLocations(state).find(l => l.id!== state.locationId &&
 (t.includes(l.name) || l.keywords.some(k => t.includes(k))));
 if (dest && /去|前往|到|回|走|出發|逛/.test(t)) {
 travelTo(state, dest);
@@ -1262,7 +1523,7 @@ advanceTime(state, 1); return state;
 if (npcMention) {
 if (!presentNpcs(state).find(n => n.id === npcMention.id)) {
 const loc = locationDef(state, npcMention.location);
-pushLog(state, "narrator", null, `${npcMention.name}不在這裡。聽說他／她通常在。輸入「前往${loc.name}」去找他／她。`);
+pushLog(state, "narrator", null, `${npcMention.name}不在這裡。聽說他／她通常在${loc.name}。輸入「前往${loc.name}」去找他／她。`);
 return state;
 }
 if (/問|打聽|請教/.test(t)) {
@@ -1322,37 +1583,105 @@ return state;
    登入後自動同步到雲端，換裝置登入同一帳號即可接續。
    合併規則：以 savedAt 時間戳較新者勝；明確捨棄存檔會記墓碑時間，
    避免舊雲端存檔在下次登入時「復活」。 */
-const SAVE_KEY = "book-life-save-v1";
+const SAVE_KEY = "book-life-save-v1"; // 舊版單存檔（遷移來源）
 const SAVE_BACKUP_KEY = "book-life-save-backup-v1";
 const SAVE_DELETED_KEY = "book-life-save-deleted-at";
 const AUTH_KEY = "book-life-auth-v1";
+const LIBRARY_KEY = "book-life-library-v1"; // 書架索引：多本書各自獨立存檔
+function bookSaveKey(bookId) { return "book-life-save-v1:" + bookId; }
+function bookBackupKey(bookId) { return "book-life-save-backup-v1:" + bookId; }
+function bookDeletedKey(bookId) { return "book-life-save-deleted-at:" + bookId; }
+function readLibrary() {
+  try {
+    const lib = JSON.parse(localStorage.getItem(LIBRARY_KEY) || "null");
+    if (lib && Array.isArray(lib.books)) return lib;
+  } catch (e) {}
+  return { activeId: null, books: [] };
+}
+function writeLibrary(lib) { try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(lib)); } catch (e) {} }
+function activeBookId() { return readLibrary().activeId; }
+function setActiveBook(bookId) {
+  const lib = readLibrary(); lib.activeId = bookId; writeLibrary(lib); return bookId;
+}
+function upsertLibraryEntry(state) {
+  const lib = readLibrary();
+  const entry = { id: state.bookId, title: state.bookTitle || state.world.name,
+    eraId: state.eraId, playerName: state.player.name, day: state.day,
+    updatedAt: state.savedAt || Date.now() };
+  const i = lib.books.findIndex(b => b.id === state.bookId);
+  if (i >= 0) lib.books[i] = entry; else lib.books.push(entry);
+  lib.activeId = state.bookId;
+  writeLibrary(lib);
+}
+/* 舊單存檔遷移進書架（只做一次，不刪舊 key 以防萬一） */
+function migrateLegacySave() {
+  try {
+    const lib = readLibrary();
+    if (lib.books.length) return;
+    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(SAVE_BACKUP_KEY);
+    if (!raw) return;
+    const old = migrateState(JSON.parse(raw));
+    if (!old.bookId || old.bookId === "book-default") old.bookId = "book-legacy";
+    localStorage.setItem(bookSaveKey(old.bookId), JSON.stringify(old));
+    upsertLibraryEntry(old);
+  } catch (e) {}
+}
+function listLocalBooks() {
+  migrateLegacySave();
+  const lib = readLibrary();
+  return lib.books.map(b => {
+    let save = null;
+    try { const raw = localStorage.getItem(bookSaveKey(b.id)); if (raw) save = migrateState(JSON.parse(raw)); } catch (e) {}
+    return Object.assign({}, b, { save, active: b.id === lib.activeId });
+  }).filter(b => b.save).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
 function saveGame(state, opts) {
   try {
     migrateState(state);
     if (!opts || !opts.keepTimestamp) state.savedAt = Date.now();
-    const prev = localStorage.getItem(SAVE_KEY);
-    if (prev) localStorage.setItem(SAVE_BACKUP_KEY, prev); // 覆寫前留備份
-    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
-    localStorage.removeItem(SAVE_DELETED_KEY);
+    const key = bookSaveKey(state.bookId);
+    const prev = localStorage.getItem(key);
+    if (prev) localStorage.setItem(bookBackupKey(state.bookId), prev);
+    localStorage.setItem(key, JSON.stringify(state));
+    localStorage.removeItem(bookDeletedKey(state.bookId));
+    upsertLibraryEntry(state);
     if (typeof window !== "undefined" && window.__bookLifeOnSave) window.__bookLifeOnSave(state);
     return true;
   } catch (e) { return false; }
 }
-function loadGame() {
+function loadGame(bookId) {
   try {
-    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(SAVE_BACKUP_KEY);
-    return raw ? migrateState(JSON.parse(raw)) : null;
+    migrateLegacySave();
+    const id = bookId || activeBookId();
+    if (id) {
+      const raw = localStorage.getItem(bookSaveKey(id)) || localStorage.getItem(bookBackupKey(id));
+      if (raw) return migrateState(JSON.parse(raw));
+    }
+    const books = listLocalBooks();
+    return books.length ? books[0].save : null;
   } catch (e) { return null; }
 }
-function discardSave() {
+function deleteLocalBook(bookId) {
   try {
-    localStorage.removeItem(SAVE_KEY);
-    localStorage.removeItem(SAVE_BACKUP_KEY);
-    localStorage.setItem(SAVE_DELETED_KEY, String(Date.now()));
+    localStorage.removeItem(bookSaveKey(bookId));
+    localStorage.removeItem(bookBackupKey(bookId));
+    localStorage.setItem(bookDeletedKey(bookId), String(Date.now()));
+    const lib = readLibrary();
+    lib.books = lib.books.filter(b => b.id !== bookId);
+    if (lib.activeId === bookId) lib.activeId = lib.books.length ? lib.books[0].id : null;
+    writeLibrary(lib);
   } catch (e) {}
 }
-function saveDeletedAt() {
-  try { return Number(localStorage.getItem(SAVE_DELETED_KEY)) || 0; } catch (e) { return 0; }
+function discardSave(bookId) {
+  const id = bookId || activeBookId();
+  if (id) deleteLocalBook(id);
+  try { localStorage.setItem(SAVE_DELETED_KEY, String(Date.now())); } catch (e) {}
+}
+function saveDeletedAt(bookId) {
+  try {
+    const id = bookId || activeBookId();
+    return Number(localStorage.getItem(id ? bookDeletedKey(id) : SAVE_DELETED_KEY)) || 0;
+  } catch (e) { return 0; }
 }
 /* 純函式合併：回傳應採用的存檔（較新者），供 UI 與測試共用 */
 function chooseNewerSave(local, cloud, deletedAt) {
@@ -1367,6 +1696,10 @@ function chooseNewerSave(local, cloud, deletedAt) {
 if (typeof document !== "undefined") {
   let state = null;
   let mode = "act";
+  let chatNpcId = null;
+  let chatQuoteId = null;
+  let signatureData = null;
+  let signatureDrawn = false;
   let selectedEra = "ancient";
   let openDocId = null;
 
@@ -1414,8 +1747,10 @@ if (typeof document !== "undefined") {
     const saved = loadGame();
     if (saved && saved.player) {
       $("continue-box").classList.remove("hidden");
+      const bookCount = listLocalBooks().length;
       $("continue-info").textContent =
-        `${saved.player.name}（${ERAS[saved.eraId].name}）· 第 ${saved.day} 天 · ${fmt(saved.player.money)} ${ERAS[saved.eraId].currency}`;
+        `《${saved.bookTitle || ERAS[saved.eraId].name}》${saved.player.name} · 第 ${saved.day} 天 · ${fmt(saved.player.money)} ${ERAS[saved.eraId].currency}` +
+        (bookCount > 1 ? `（書架共 ${bookCount} 本，可切換）` : "");
     } else {
       $("continue-box").classList.add("hidden");
     }
@@ -1457,8 +1792,8 @@ if (typeof document !== "undefined") {
     if (e.type === "chapter") return `<div class="chapter">${esc(e.text)}</div>`;
     if (e.type === "narrator") return `<p class="entry entry-narrator">${esc(e.text)}</p>`;
     if (e.type === "player-act") return `<div class="entry entry-player-act"><span class="who">🎬 ${esc(e.speaker)} 的行動</span>${esc(e.text)}</div>`;
-    if (e.type === "player-say") return `<div class="entry entry-player-say"><span class="who">💬 ${esc(e.speaker)}</span>「${esc(e.text)}」</div>`;
-    if (e.type === "npc") return `<div class="entry entry-npc"><div class="avatar">${esc(e.avatar || (e.speaker || "?")[0])}</div><div class="bubble"><div class="who">${esc(e.speaker)}<small>${esc(e.role || "")}</small></div>「${esc(e.text)}」</div></div>`;
+    if (e.type === "player-say") return `<div class="entry entry-player-say"><span class="who">💬 ${esc(e.speaker)}</span>${e.quoteText ? `<div class="entry-quote">↩ 回覆：「${esc(e.quoteText)}」</div>` : ""}「${esc(e.text)}」</div>`;
+    if (e.type === "npc") return `<div class="entry entry-npc"><div class="avatar">${esc(e.avatar || (e.speaker || "?")[0])}</div><div class="bubble"><div class="who">${esc(e.speaker)}<small>${esc(e.role || "")}</small></div>「${esc(e.text)}」${e.threadNpcId && e.messageId ? `<br><button type="button" class="log-reply-btn" data-reply-npc="${e.threadNpcId}" data-reply-msg="${e.messageId}">↩ 回覆這則訊息</button>` : ""}</div></div>`;
     if (e.type === "event") return `<div class="entry entry-event"><div class="event-title">${esc(e.title || "事件")}</div>${esc(e.text)}</div>`;
     return `<div class="entry entry-system">${esc(e.text)}</div>`;
   }
@@ -1466,6 +1801,8 @@ if (typeof document !== "undefined") {
   function renderLog(scrollToBottom) {
     const log = $("story-log");
     log.innerHTML = state.log.map(entryHtml).join("");
+    log.querySelectorAll("[data-reply-msg]").forEach(el =>
+      el.addEventListener("click", () => openMessages(el.dataset.replyNpc, el.dataset.replyMsg)));
     if (scrollToBottom) log.scrollTop = log.scrollHeight;
   }
 
@@ -1480,8 +1817,27 @@ if (typeof document !== "undefined") {
       ${p.backstory ? `<div class="identity-line">背景：${esc(p.backstory)}</div>` : ""}
       <div class="identity-line">勢力：${esc(p.org)}（估值 ${fmt(p.companyValue)} ${era.currency}）</div>
       ${p.assets ? `<div class="identity-line">資產：${esc(p.assets)}</div>` : ""}
+      <div class="identity-line">🏠 ${esc(factsSummary(state))}</div>
       <div class="identity-line">已簽合約：${p.dealsSigned} 份</div>
       <div class="identity-line identity-world">🌍 「${esc(state.world.name)}」${state.world.background ? "：" + esc(state.world.background) : ""}</div>`;
+
+    const unreadTotal = unreadCount(state);
+    $("msg-unread-hint").textContent = unreadTotal ? `${unreadTotal} 則未讀` : "可引用回覆";
+    const msgBtn = $("btn-messages");
+    if (msgBtn) msgBtn.textContent = unreadTotal ? `📩 訊息 (${unreadTotal})` : "📩 訊息";
+    $("messages-body").innerHTML = allNpcs(state).map(n => {
+      const thread = (state.threads && state.threads[n.id]) || [];
+      const last = thread[thread.length - 1];
+      const unread = unreadCount(state, n.id);
+      return `<button type="button" class="msg-row" data-msg-npc="${n.id}">
+        <span class="avatar">${esc(n.avatar)}</span>
+        <span class="msg-meta"><span class="msg-name">${esc(n.name)}</span>
+        <span class="msg-preview">${last ? esc((last.from === "player" ? "你：" : "") + last.text) : "還沒聊過，點我傳訊息"}</span></span>
+        ${unread ? `<span class="unread-badge">${unread}</span>` : ""}
+      </button>`;
+    }).join("");
+    document.querySelectorAll("[data-msg-npc]").forEach(el =>
+      el.addEventListener("click", () => openMessages(el.dataset.msgNpc)));
 
     $("npc-body").innerHTML = allNpcs(state).map(n => {
       const st = state.npcs[n.id];
@@ -1503,7 +1859,7 @@ if (typeof document !== "undefined") {
             ${i.qty > 1 ? `<span class="item-qty">×${i.qty}</span>` : ""}
             <div class="item-icon">${i.icon}</div>
             <div class="item-name">${esc(i.name)}</div>
-            <div class="item-desc">${esc(i.desc)}</div>
+            <div class="item-desc">${esc(i.desc)}${itemPowerText(i.id) && !i.desc.includes("效果：") ? " " + esc(itemPowerText(i.id)) : ""}</div>
           </button>`).join("")}</div>`
       : `<div class="empty-note">背包是空的，去探索吧</div>`;
     document.querySelectorAll("[data-item]").forEach(el => {
@@ -1546,10 +1902,12 @@ if (typeof document !== "undefined") {
     if (pendingDocs(state).length) chips.push({ label: "🗂️ 查看文件", act: "查看文件" });
     const here = presentNpcs(state);
     if (here.length) chips.push({ label: `💬 跟${here[0].name}說話`, say: true });
-    era.locations.filter(l => l.id !== state.locationId).slice(0, 3).forEach(l =>
+    allLocations(state).filter(l => l.id !== state.locationId).slice(0, 3).forEach(l =>
       chips.push({ label: `${l.icon} 前往${l.name}`, act: `前往${l.name}` }));
     chips.push({ label: "💼 " + era.workVerb, act: era.workVerb });
     chips.push({ label: "😴 休息", act: "休息" });
+    chips.push({ label: "📩 傳訊息", messages: true });
+    chips.push({ label: "📚 切換書籍", library: true });
     chips.push({ label: "✏️ 改人設／背景", persona: true });
     $("quick-chips").innerHTML = chips.map((c, i) =>
       `<button type="button" class="chip" data-chip="${i}">${esc(c.label)}</button>`).join("");
@@ -1558,6 +1916,8 @@ if (typeof document !== "undefined") {
         const c = chips[Number(el.dataset.chip)];
         if (c.say) { setMode("say"); $("player-input").focus(); return; }
         if (c.persona) { openPersonaEditor(); return; }
+        if (c.messages) { openMessages(); return; }
+        if (c.library) { openLibrary(); return; }
         submitInput(c.act, "act");
       });
     });
@@ -1572,7 +1932,155 @@ if (typeof document !== "undefined") {
     if (openDocId) openDocument(openDocId, true);
   }
 
+
+  /* ── 訊息（聊天式） ── */
+  function openMessages(npcId, quoteId) {
+    if (!state) return;
+    ensureThreads(state);
+    chatNpcId = npcId || chatNpcId || allNpcs(state)[0].id;
+    chatQuoteId = quoteId || null;
+    markThreadRead(state, chatNpcId);
+    renderChat();
+    $("messages-modal").classList.remove("hidden");
+    saveGame(state, { keepTimestamp: true });
+    renderSide();
+    setTimeout(() => $("chat-input").focus(), 50);
+  }
+  function closeMessages() { $("messages-modal").classList.add("hidden"); chatQuoteId = null; }
+  function renderChat(typing) {
+    const npc = npcDef(state, chatNpcId);
+    $("chat-threads").innerHTML = allNpcs(state).map(n => {
+      const unread = unreadCount(state, n.id);
+      return `<button type="button" class="chat-thread-chip ${n.id === chatNpcId ? "active" : ""}" data-thread="${n.id}">${esc(n.avatar)} ${esc(n.name)}${unread ? ` <span class="unread-badge">${unread}</span>` : ""}</button>`;
+    }).join("");
+    document.querySelectorAll("[data-thread]").forEach(el =>
+      el.addEventListener("click", () => { chatNpcId = el.dataset.thread; chatQuoteId = null; markThreadRead(state, chatNpcId); renderChat(); saveGame(state, { keepTimestamp: true }); renderSide(); }));
+    $("chat-head").innerHTML = `${esc(npc.name)} <small>${esc(npc.role)} · ${esc(npc.relationship || "")} · 好感 ${state.npcs[npc.id].trust}</small>`;
+    const thread = (state.threads && state.threads[chatNpcId]) || [];
+    $("chat-log").innerHTML = (thread.length ? thread.map(m => `
+      <div class="chat-bubble ${m.from}">
+        ${m.quoteText ? `<div class="chat-quote-in">↩ 回覆：「${esc(m.quoteText)}」</div>` : ""}
+        ${esc(m.text)}
+        <div class="chat-meta">第 ${m.day} 天 ${PERIODS[m.period]}${m.from === "player" ? " · 已讀 ✓✓" : ""}
+        ${m.from === "npc" ? `<button type="button" class="chat-reply-btn" data-quote="${m.id}">↩ 回覆</button>` : ""}</div>
+      </div>`).join("") : `<p class="empty-note">還沒有訊息。自己打一句話傳給${esc(npc.name)}吧。</p>`)
+      + (typing ? `<div class="typing">${esc(npc.name)} 正在輸入…</div>` : "");
+    document.querySelectorAll("[data-quote]").forEach(el =>
+      el.addEventListener("click", () => { chatQuoteId = el.dataset.quote; renderChatQuote(); $("chat-input").focus(); }));
+    const log = $("chat-log"); log.scrollTop = log.scrollHeight;
+    renderChatQuote();
+  }
+  function renderChatQuote() {
+    const box = $("chat-quote");
+    const quoted = chatQuoteId ? ((state.threads[chatNpcId] || []).find(m => m.id === chatQuoteId)) : null;
+    if (!quoted) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+    box.classList.remove("hidden");
+    box.innerHTML = `<span>↩ 回覆：「${esc(quoted.text)}」</span><button type="button" id="chat-quote-cancel" class="btn btn-small btn-ghost">取消</button>`;
+    $("chat-quote-cancel").addEventListener("click", () => { chatQuoteId = null; renderChatQuote(); });
+  }
+  function sendChat() {
+    const text = $("chat-input").value.trim();
+    if (!text || !state || !chatNpcId) return;
+    $("chat-input").value = "";
+    const quoteId = chatQuoteId; chatQuoteId = null;
+    // 先顯示自己訊息與「對方輸入中」，稍後 NPC 回覆（劇情即時推進）
+    const npcId = chatNpcId;
+    renderChat(true);
+    setTimeout(() => {
+      sendMessage(state, npcId, text, quoteId);
+      markThreadRead(state, npcId);
+      afterAction();
+      if (!$("messages-modal").classList.contains("hidden")) renderChat();
+    }, 650);
+  }
+
+  /* ── 書架（多本書） ── */
+  function openLibrary() {
+    renderLibrary();
+    $("library-modal").classList.remove("hidden");
+  }
+  function closeLibrary() { $("library-modal").classList.add("hidden"); }
+  function renderLibrary() {
+    const books = listLocalBooks();
+    $("library-body").innerHTML = books.length ? books.map(b => {
+      const sv = b.save, era = ERAS[sv.eraId];
+      const isCurrent = state && sv.bookId === state.bookId;
+      return `<div class="book-row ${isCurrent ? "active" : ""}">
+        <div class="book-icon">${era.icon}</div>
+        <div class="book-meta">
+          <div class="book-title">《${esc(sv.bookTitle || era.name)}》${isCurrent ? " · 正在讀" : ""}</div>
+          <div class="book-sub">${esc(sv.player.name)}（${esc(sv.player.background)}）· 第 ${sv.day} 天 · ${fmt(sv.player.money)} ${era.currency}<br>
+          🏠 ${esc(factsSummary(sv))}</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button type="button" class="btn btn-small ${isCurrent ? "" : "btn-gold"}" data-book-open="${sv.bookId}" ${isCurrent ? "disabled" : ""}>${isCurrent ? "目前這本" : "切換到這本"}</button>
+          <button type="button" class="btn btn-small btn-danger" data-book-delete="${sv.bookId}">刪除</button>
+        </div>
+      </div>`;
+    }).join("") : `<p class="empty-note">書架是空的，開一本新書吧。</p>`;
+    document.querySelectorAll("[data-book-open]").forEach(el =>
+      el.addEventListener("click", () => switchBook(el.dataset.bookOpen)));
+    document.querySelectorAll("[data-book-delete]").forEach(el =>
+      el.addEventListener("click", () => deleteBook(el.dataset.bookDelete)));
+  }
+  function switchBook(bookId) {
+    if (state) saveGame(state, { keepTimestamp: true });
+    const target = loadGame(bookId);
+    if (!target) { toast("找不到這本書的存檔"); return; }
+    setActiveBook(bookId);
+    closeLibrary();
+    startGame(target);
+    toast(`📚 已切換到《${target.bookTitle || ERAS[target.eraId].name}》`);
+    if (auth) mergeCloudSave();
+  }
+  function deleteBook(bookId) {
+    const target = loadGame(bookId);
+    const title = target ? (target.bookTitle || ERAS[target.eraId].name) : "這本書";
+    if (!confirm(`確定刪除《${title}》嗎？本機與雲端存檔都會刪除，無法復原。`)) return;
+    deleteLocalBook(bookId);
+    if (auth) api("/api/save?bookId=" + encodeURIComponent(bookId), { method: "DELETE" }).catch(() => {});
+    if (state && state.bookId === bookId) {
+      state = null;
+      closeLibrary();
+      const rest = listLocalBooks();
+      if (rest.length) startGame(rest[0].save); else showSetup();
+    } else {
+      renderLibrary(); showSetup();
+    }
+    toast("🗑️ 已刪除《" + title + "》");
+  }
+
   /* ── 文件紙面 ── */
+  function setupSignaturePad() {
+    signatureData = null; signatureDrawn = false;
+    const pad = $("signature-pad");
+    if (!pad) return;
+    const ctx = pad.getContext("2d");
+    ctx.lineWidth = 3.2; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#2b2118";
+    let drawing = false, last = null;
+    const pos = e => {
+      const r = pad.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * pad.width / r.width, y: (e.clientY - r.top) * pad.height / r.height };
+    };
+    pad.addEventListener("pointerdown", e => { drawing = true; last = pos(e); pad.setPointerCapture(e.pointerId); e.preventDefault(); });
+    pad.addEventListener("pointermove", e => {
+      if (!drawing) return;
+      const pt = pos(e);
+      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+      last = pt; signatureDrawn = true;
+      const hint = $("signature-hint"); if (hint) hint.textContent = "✓ 已簽名，按下方「簽署」生效";
+      e.preventDefault();
+    });
+    const finish = () => { if (drawing && signatureDrawn) signatureData = pad.toDataURL("image/png"); drawing = false; };
+    pad.addEventListener("pointerup", finish);
+    pad.addEventListener("pointercancel", finish);
+    const clear = $("signature-clear");
+    if (clear) clear.addEventListener("click", () => {
+      ctx.clearRect(0, 0, pad.width, pad.height);
+      signatureData = null; signatureDrawn = false;
+      const hint = $("signature-hint"); if (hint) hint.textContent = "尚未簽名";
+    });
+  }
   function openDocument(docId, keepOpen) {
     const doc = state.documents.find(d => d.id === docId);
     if (!doc) return;
@@ -1587,18 +2095,37 @@ if (typeof document !== "undefined") {
       <div class="doc-terms"><h4>📋 條款明細</h4><ul>${doc.terms.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
       ${doc.deal !== "none" ? `<div class="doc-amount">${doc.deal === "income" ? "對方支付你" : "你需支付"}：${fmt(doc.amount)} ${era.currency}${doc.amount !== doc.originalAmount ? ` <span style="font-size:13px;color:var(--ink-soft)">（原價 ${fmt(doc.originalAmount)}，已談判）</span>` : ""}</div>` : ""}
       <div class="doc-sign-row">
-        <div>立約人：${esc(doc.from)}<br>相對人：${esc(state.player.name)}（${esc(state.player.org)}）</div>
+        <div>立約人：${esc(doc.from)}<br>相對人：${esc(state.player.name)}（${esc(state.player.org)}）
+          ${doc.status === "signed" ? `<div class="doc-signed-info">✍️ 簽署人：${esc(doc.signer || state.player.name)}<br>簽署日期：第 ${doc.signedDay || doc.dayReceived} 天 ${esc(doc.signedPeriod || "")} · 本合約已生效
+          ${doc.signature ? `<img class="signature-img" alt="親筆簽名" src="${doc.signature}">` : ""}</div>` : ""}
+        </div>
         <div class="doc-seal ${doc.status === "signed" ? "signed" : ""}">${doc.status === "signed" ? "已簽署" : doc.status === "rejected" ? "已拒絕" : esc(state.player.org)}</div>
-      </div>`;
+      </div>
+      ${doc.status === "pending" ? `<div class="signature-box">
+        <h4>✍️ 親筆簽名</h4>
+        <p>用手指或滑鼠在下方簽下你的名字，簽名會印在合約上，簽署才算生效。</p>
+        <canvas id="signature-pad" width="640" height="200"></canvas>
+        <div class="signature-actions">
+          <button type="button" class="btn btn-small" id="signature-clear">清除重簽</button>
+          <span id="signature-hint" class="persona-note" style="margin:0">尚未簽名</span>
+        </div>
+      </div>` : ""}`;
     const actions = $("doc-actions");
     if (doc.status === "pending") {
       actions.innerHTML = `
         <button type="button" class="btn btn-sign" id="doc-sign">✍️ 簽署${doc.deal !== "none" ? "（" + fmt(doc.amount) + " " + era.currency + "）" : ""}</button>
         ${doc.deal !== "none" ? `<button type="button" class="btn btn-gold" id="doc-negotiate">🤝 談判議價</button>` : ""}
         <button type="button" class="btn btn-reject" id="doc-reject">🚫 拒絕</button>`;
+      setupSignaturePad();
       $("doc-sign").addEventListener("click", () => {
-        pushLog(state, "player-act", state.player.name, `簽署《${doc.title}》`);
-        signDocument(state, doc);
+        if (!signatureDrawn || !signatureData) {
+          toast("✍️ 請先在簽名板親手簽名，合約才生效");
+          const pad = $("signature-pad");
+          if (pad) pad.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+        pushLog(state, "player-act", state.player.name, `親手簽署《${doc.title}》`);
+        signDocument(state, doc, signatureData);
         advanceTime(state, 1);
         closeDocument(); afterAction();
         toast(doc.status === "signed" ? "✍️ 文件已簽署生效" : "⚠️ 無法簽署，請查看劇情提示");
@@ -1674,6 +2201,8 @@ if (typeof document !== "undefined") {
     $("p-money").value = p.money;
     $("p-currency").textContent = era.currency;
     $("p-assets").value = p.assets || "";
+    $("p-housing").value = p.housing || "";
+    $("p-housing-text").value = p.housingText || "";
     $("p-world-name").value = state.world.name;
     $("p-world-background").value = state.world.background || "";
     $("p-npc-select").innerHTML = allNpcs(state).map(n =>
@@ -1751,23 +2280,24 @@ if (typeof document !== "undefined") {
   }
   function applyCloudSave(cloud) {
     migrateState(cloud);
+    const wasActive = !state || state.bookId === cloud.bookId;
     saveGame(cloud, { keepTimestamp: true });
-    if (state && !$("game-screen").classList.contains("hidden")) {
+    if (state && wasActive && !$("game-screen").classList.contains("hidden")) {
       state = cloud; renderAll(true);
-    } else {
+    } else if (!state) {
       showSetup();
     }
   }
-  async function syncToCloud(manual) {
+  async function syncToCloud(manual, bookState) {
     if (!auth) { if (manual) toast("💾 已存本機（登入後可同步雲端）"); return false; }
-    const local = state || loadGame();
+    const local = bookState || state || loadGame();
     if (!local) { if (manual) toast("目前沒有存檔可同步"); return false; }
     if (syncing) return false;
     syncing = true;
     try {
       const { status, json } = await api("/api/save", {
         method: "PUT",
-        body: JSON.stringify({ save: local, version: local.version || 3, updatedAt: local.savedAt || Date.now() }),
+        body: JSON.stringify({ save: local, bookId: local.bookId, version: local.version || 4, updatedAt: local.savedAt || Date.now() }),
       });
       if (status === 200) {
         lastSyncText = "雲端存檔已同步 " + new Date().toLocaleTimeString("zh-TW", { hour12: false });
@@ -1776,7 +2306,7 @@ if (typeof document !== "undefined") {
         return true;
       }
       if (status === 409 && json && json.save) {
-        const winner = chooseNewerSave(local, json.save, saveDeletedAt());
+        const winner = chooseNewerSave(local, json.save, saveDeletedAt(local.bookId));
         if (winner === json.save) { applyCloudSave(json.save); toast("☁️ 已載入雲端較新的存檔"); }
         return true;
       }
@@ -1796,28 +2326,43 @@ if (typeof document !== "undefined") {
   window.__bookLifeOnSave = () => scheduleCloudSync();
   window.addEventListener("online", () => scheduleCloudSync());
 
-  /* 登入後合併：雲端較新→載入；本機較新→上傳；已捨棄→刪雲端不復活 */
+  /* 登入後合併全部書籍：每本獨立比新舊，雲端較新→載入；本機較新→上傳 */
   async function mergeCloudSave() {
     if (!auth) return;
     try {
-      const { status, json } = await api("/api/save");
-      if (status === 401) { setAuth(null); return; }
-      if (status !== 200) return;
-      const cloud = json.save ? migrateState(json.save) : null;
-      if (cloud && !cloud.savedAt) cloud.savedAt = json.updatedAt || 0;
-      const local = loadGame();
-      const deletedAt = saveDeletedAt();
-      if (cloud && deletedAt >= (cloud.savedAt || 0) && (!local || (local.savedAt || 0) <= deletedAt)) {
-        await api("/api/save", { method: "DELETE" });
-        return;
+      const list = await api("/api/books");
+      if (list.status === 401) { setAuth(null); return; }
+      let cloudBooks = [];
+      if (list.status === 200 && list.json && Array.isArray(list.json.books)) {
+        cloudBooks = list.json.books;
+      } else {
+        // 舊伺服器相容：單存檔
+        const one = await api("/api/save");
+        if (one.status === 200 && one.json && one.json.save) cloudBooks = [{ bookId: one.json.save.bookId || "book-default", updatedAt: one.json.updatedAt }];
       }
-      const winner = chooseNewerSave(local, cloud, deletedAt);
-      if (winner && winner === cloud) {
-        applyCloudSave(cloud);
-        toast("☁️ 已從雲端載入你的存檔");
-      } else if (local) {
-        await syncToCloud(false);
+      const cloudIds = new Set();
+      for (const meta of cloudBooks) {
+        const bookId = meta.bookId || "book-default";
+        cloudIds.add(bookId);
+        const { status, json } = await api("/api/save?bookId=" + encodeURIComponent(bookId));
+        if (status !== 200 || !json.save) continue;
+        const cloud = migrateState(json.save);
+        if (!cloud.savedAt) cloud.savedAt = json.updatedAt || meta.updatedAt || 0;
+        const local = loadGame(bookId);
+        const deletedAt = saveDeletedAt(bookId);
+        if (deletedAt >= (cloud.savedAt || 0) && (!local || (local.savedAt || 0) <= deletedAt)) {
+          await api("/api/save?bookId=" + encodeURIComponent(bookId), { method: "DELETE" });
+          continue;
+        }
+        const winner = chooseNewerSave(local, cloud, deletedAt);
+        if (winner && winner === cloud) applyCloudSave(cloud);
+        else if (local) await syncToCloud(false, local);
       }
+      // 本機有、雲端沒有的書，全部上傳
+      for (const b of listLocalBooks()) {
+        if (!cloudIds.has(b.id)) await syncToCloud(false, b.save);
+      }
+      if (!state) showSetup();
     } catch (e) { /* 離線：本機存檔照常玩，連上後自動同步 */ }
   }
   async function doAuth(kind) {
@@ -1854,6 +2399,8 @@ if (typeof document !== "undefined") {
         org: $("f-org").value.trim() || era.orgDefault,
         money: Number($("f-money").value),
         assets: $("f-assets").value.trim(),
+        housing: $("f-housing").value,
+        housingText: $("f-housing-text").value.trim(),
         personality: $("f-personality").value.trim(),
         appearance: $("f-appearance").value.trim(),
         goals: $("f-goals").value.trim(),
@@ -1869,10 +2416,9 @@ if (typeof document !== "undefined") {
       if (saved) startGame(saved);
     });
     $("btn-new-game").addEventListener("click", () => {
-      discardSave();
-      if (auth) api("/api/save", { method: "DELETE" }).catch(() => {});
-      showSetup();
-      toast("舊存檔已捨棄，重新設定身份吧");
+      // 不刪舊書：直接開新書，舊的留在書架隨時切回
+      toast("📚 舊書保留在書架，設定新身份開一本新書吧");
+      document.querySelector(".setup-h").scrollIntoView({ behavior: "smooth" });
     });
 
     $("mode-act").addEventListener("click", () => setMode("act"));
@@ -1901,14 +2447,29 @@ if (typeof document !== "undefined") {
       else toast("沒有找到存檔");
     });
     $("btn-restart").addEventListener("click", () => {
-      if (confirm("確定要捨棄目前進度，重新穿書嗎？（雲端存檔也會一併刪除）")) {
-        discardSave();
-        if (auth) api("/api/save", { method: "DELETE" }).catch(() => {});
-        state = null;
-        showSetup();
-      }
+      // 重開 = 開新書，目前這本保留在書架
+      if (state) saveGame(state, { keepTimestamp: true });
+      state = null;
+      showSetup();
+      toast("📚 目前這本已存進書架，設定身份開新書吧");
     });
 
+    $("btn-library").addEventListener("click", openLibrary);
+    $("btn-library-setup").addEventListener("click", openLibrary);
+    document.querySelectorAll("[data-close-library]").forEach(el =>
+      el.addEventListener("click", closeLibrary));
+    $("btn-library-new").addEventListener("click", () => {
+      if (state) saveGame(state, { keepTimestamp: true });
+      state = null; closeLibrary(); showSetup();
+      toast("✦ 設定身份，開一本新書（舊書都在書架）");
+    });
+    $("btn-messages").addEventListener("click", () => openMessages());
+    document.querySelectorAll("[data-close-messages]").forEach(el =>
+      el.addEventListener("click", closeMessages));
+    $("chat-send").addEventListener("click", sendChat);
+    $("chat-input").addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+    });
     $("btn-persona").addEventListener("click", openPersonaEditor);
     $("btn-persona-side").addEventListener("click", openPersonaEditor);
     document.querySelectorAll("[data-close-persona]").forEach(el =>
@@ -1948,6 +2509,8 @@ if (typeof document !== "undefined") {
           org: $("p-org").value,
           money: Number($("p-money").value),
           assets: $("p-assets").value,
+          housing: $("p-housing").value,
+          housingText: $("p-housing-text").value,
         },
         world: { name: $("p-world-name").value, background: $("p-world-background").value },
         npcs,
@@ -1979,12 +2542,12 @@ if (typeof document !== "undefined") {
     document.querySelectorAll("[data-close-doc]").forEach(el =>
       el.addEventListener("click", closeDocument));
     document.addEventListener("keydown", e => {
-      if (e.key === "Escape") { closeDocument(); closePersonaEditor(); $("help-modal").classList.add("hidden"); }
+      if (e.key === "Escape") { closeDocument(); closePersonaEditor(); closeLibrary(); closeMessages(); $("help-modal").classList.add("hidden"); }
     });
   });
 }
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId };
 }

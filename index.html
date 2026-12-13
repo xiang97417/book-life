@@ -29,6 +29,7 @@
       <div class="account-box">
         <p id="account-box">☁️ 訪客模式也能玩；登入後進度自動雲端存檔，換手機、更新 App 都不會消失。</p>
         <button id="btn-account-setup" class="btn btn-gold" type="button">👤 登入／註冊（雲端存檔）</button>
+        <button id="btn-library-setup" class="btn" type="button">📚 我的書架（切換書籍）</button>
       </div>
 
       <div id="continue-box" class="continue-box hidden">
@@ -59,8 +60,23 @@
           <label>起始金錢（<span id="f-currency">兩銀子</span>）
             <input id="f-money" type="number" min="0" max="99999999" step="100" value="5000">
           </label>
-          <label class="span2">其他資產（選填，會寫進你的身份卡）
-            <input id="f-assets" type="text" maxlength="60" placeholder="例如：城南一間鋪子、一輛馬車、母親留下的玉佩">
+          <label class="span2">其他資產（會真的錄入世界：寫別墅就住別墅、沒有房東）
+            <input id="f-assets" type="text" maxlength="80" placeholder="例如：一棟別墅、一輛跑車、一間公司">
+          </label>
+          <label>你的住所（決定你住哪、有沒有房東）
+            <select id="f-housing">
+              <option value="">依背景／資產自動判斷</option>
+              <option value="villa">🏡 自己的別墅</option>
+              <option value="mansion">🏰 豪宅／莊園</option>
+              <option value="apartment">🏢 自有公寓</option>
+              <option value="rental">🏠 出租屋（有房東）</option>
+              <option value="dorm">🛏️ 宿舍／客棧房間</option>
+              <option value="palace">🏛️ 府邸／宮苑</option>
+              <option value="sect">⛰️ 門派住所／山莊</option>
+            </select>
+          </label>
+          <label>住所補充（選填）
+            <input id="f-housing-text" type="text" maxlength="60" placeholder="例如：海邊別墅，有管家和泳池">
           </label>
           <label>性格特質
             <input id="f-personality" type="text" maxlength="60" placeholder="例如：冷靜、記仇、護短，嘴硬心軟">
@@ -99,6 +115,8 @@
   <header class="topbar">
     <div class="topbar-title">📖 穿書人生 <span id="tb-era" class="tb-era"></span></div>
     <div class="topbar-actions">
+      <button id="btn-library" class="btn btn-small">📚 書架</button>
+      <button id="btn-messages" class="btn btn-small">📩 訊息</button>
       <button id="btn-account" class="btn btn-small">👤 登入／註冊</button>
       <button id="btn-persona" class="btn btn-small btn-gold">✏️ 人設／背景</button>
       <button id="btn-save" class="btn btn-small">💾 存檔</button>
@@ -138,6 +156,10 @@
       <div class="panel" id="panel-identity">
         <h3>🪪 身份卡 <button type="button" id="btn-persona-side" class="panel-edit-btn">✏️ 改人設</button></h3>
         <div id="identity-body"></div>
+      </div>
+      <div class="panel">
+        <h3>📩 訊息 <span class="panel-hint" id="msg-unread-hint">可引用回覆</span></h3>
+        <div id="messages-body"></div>
       </div>
       <div class="panel">
         <h3>👥 人物關係 <span class="panel-hint">人設可改</span></h3>
@@ -188,7 +210,20 @@
         <label class="span2">背景故事<textarea id="p-backstory" rows="3" maxlength="400" placeholder="原主經歷、恩怨、秘密……"></textarea></label>
         <label>勢力／公司／產業<input id="p-org" type="text" maxlength="20"></label>
         <label>目前金錢（<span id="p-currency"></span>）<input id="p-money" type="number" min="0" max="99999999" step="1"></label>
-        <label class="span2">其他資產<input id="p-assets" type="text" maxlength="80" placeholder="例如：城南一間鋪子、一輛馬車"></label>
+        <label class="span2">其他資產<input id="p-assets" type="text" maxlength="80" placeholder="例如：一棟別墅、一輛跑車（會錄入世界）"></label>
+        <label>你的住所
+          <select id="p-housing">
+            <option value="">依背景／資產自動判斷</option>
+            <option value="villa">🏡 自己的別墅</option>
+            <option value="mansion">🏰 豪宅／莊園</option>
+            <option value="apartment">🏢 自有公寓</option>
+            <option value="rental">🏠 出租屋（有房東）</option>
+            <option value="dorm">🛏️ 宿舍／客棧房間</option>
+            <option value="palace">🏛️ 府邸／宮苑</option>
+            <option value="sect">⛰️ 門派住所／山莊</option>
+          </select>
+        </label>
+        <label>住所補充<input id="p-housing-text" type="text" maxlength="60" placeholder="例如：海邊別墅，有管家"></label>
       </div>
 
       <h3 class="persona-sec">🌍 世界背景</h3>
@@ -220,6 +255,40 @@
   </div>
 </div>
 
+
+
+<!-- ══════════ 書架（多本書切換） ══════════ -->
+<div id="library-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="我的書架">
+  <div class="modal-backdrop" data-close-library></div>
+  <div class="paper persona-paper">
+    <button class="paper-close" data-close-library aria-label="關閉">✕</button>
+    <h2 class="persona-h">📚 我的書架</h2>
+    <p class="persona-sub">每本書是獨立的故事與存檔，隨時切換、互不影響；登入後每本都同步雲端。</p>
+    <div id="library-body"></div>
+    <div class="persona-actions">
+      <button type="button" id="btn-library-new" class="btn btn-gold">✦ 開一本新書</button>
+      <button type="button" class="btn" data-close-library>關閉</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════ 訊息（聊天式，可引用回覆） ══════════ -->
+<div id="messages-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="訊息">
+  <div class="modal-backdrop" data-close-messages></div>
+  <div class="paper chat-paper">
+    <button class="paper-close" data-close-messages aria-label="關閉">✕</button>
+    <h2 class="persona-h">📩 訊息</h2>
+    <div id="chat-threads" class="chat-threads"></div>
+    <div id="chat-head" class="chat-head"></div>
+    <div id="chat-log" class="chat-log"></div>
+    <div id="chat-quote" class="chat-quote hidden"></div>
+    <div class="chat-composer">
+      <textarea id="chat-input" rows="2" maxlength="500" placeholder="自己打訊息傳給對方……"></textarea>
+      <button type="button" id="chat-send" class="btn btn-gold">傳送</button>
+    </div>
+    <p class="persona-note">點對方訊息旁的「↩ 回覆」可以引用回覆；對方會已讀、打字中，然後回你，關係與劇情都會受影響。</p>
+  </div>
+</div>
 
 <!-- ══════════ 帳號登入／雲端存檔 ══════════ -->
 <div id="account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="帳號與雲端存檔">
@@ -266,7 +335,11 @@
         <li>交談：說話模式直接開口，或行動模式「問沈掌櫃最近的行情」</li>
         <li>談生意：說話模式出價「這批貨我出八千，成交嗎？」數字會被讀懂；也可以在文件上按「談判」</li>
         <li>文件：點右側文件匣閱讀，可簽署／拒絕／談判，簽了真的扣錢或入帳</li>
-        <li>道具：點背包道具使用，或輸入「使用玉佩」「把令牌給守衛看」</li>
+        <li>道具：點背包道具使用，效果都很大（大筆金錢、聲望躍升、全恢復、情報與談判籌碼）；談判中亮出信物／證據，對方底線會退讓</li>
+        <li>訊息：右側「📩 訊息」跟每位人物聊天，自己打字傳送，可引用回覆對方的訊息；文件送達時對方也會傳訊息來</li>
+        <li>簽名：簽合約時要用手指／滑鼠在簽名板親手簽名，簽名會印在合約上</li>
+        <li>書架：右上「📚 書架」同時開多本書、隨時切換，每本獨立存檔</li>
+        <li>設定錄入：資產寫「一棟別墅」就真的住別墅、沒有房東；住所也可以在設定／人設裡直接選</li>
         <li>探索：「調查四周」「翻找書桌」可能找到道具、信件或觸發事件</li>
         <li>經營：「打理生意」「工作」「修煉」推進時間並改變數值</li>
         <li>送禮：「把玉佩送給林姑娘」提升好感</li>

@@ -49,12 +49,22 @@ if (process.env.DATABASE_URL) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS book_life_saves (
-      user_id BIGINT PRIMARY KEY REFERENCES book_life_users(id) ON DELETE CASCADE,
+      user_id BIGINT NOT NULL REFERENCES book_life_users(id) ON DELETE CASCADE,
+      book_id TEXT NOT NULL DEFAULT 'book-default',
       save JSONB NOT NULL,
-      save_version INT NOT NULL DEFAULT 3,
+      save_version INT NOT NULL DEFAULT 4,
       updated_at_ms BIGINT NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    );`);
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, book_id)
+    );
+    ALTER TABLE book_life_saves ADD COLUMN IF NOT EXISTS book_id TEXT NOT NULL DEFAULT 'book-default';
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname='book_life_saves_pkey'
+                 AND pg_get_constraintdef(oid) NOT LIKE '%book_id%') THEN
+        ALTER TABLE book_life_saves DROP CONSTRAINT book_life_saves_pkey;
+        ALTER TABLE book_life_saves ADD PRIMARY KEY (user_id, book_id);
+      END IF;
+    END $$;`);
   store = {
     kind: "postgres",
     async getUser(username) {
@@ -76,22 +86,30 @@ if (process.env.DATABASE_URL) {
         "SELECT * FROM book_life_users WHERE token_hash=$1 AND token_expires_at > now()", [tokenHash]);
       return r.rows[0] || null;
     },
-    async getSave(userId) {
-      const r = await pool.query("SELECT * FROM book_life_saves WHERE user_id=$1", [userId]);
+    async getSave(userId, bookId = "book-default") {
+      const r = await pool.query("SELECT * FROM book_life_saves WHERE user_id=$1 AND book_id=$2", [userId, bookId]);
       if (!r.rows[0]) return null;
-      return { save: r.rows[0].save, version: r.rows[0].save_version, updatedAt: Number(r.rows[0].updated_at_ms) };
+      return { save: r.rows[0].save, version: r.rows[0].save_version, updatedAt: Number(r.rows[0].updated_at_ms), bookId };
     },
-    async putSave(userId, save, version, updatedAt) {
+    async listSaves(userId) {
+      const r = await pool.query(
+        "SELECT book_id, save_version, updated_at_ms, save->>'bookTitle' AS title, save->>'eraId' AS era_id, save->'player'->>'name' AS player_name, (save->>'day')::int AS day FROM book_life_saves WHERE user_id=$1 ORDER BY updated_at_ms DESC",
+        [userId]);
+      return r.rows.map(x => ({ bookId: x.book_id, version: x.save_version, updatedAt: Number(x.updated_at_ms),
+        title: x.title, eraId: x.era_id, playerName: x.player_name, day: x.day }));
+    },
+    async putSave(userId, save, version, updatedAt, bookId = "book-default") {
       await pool.query(
-        `INSERT INTO book_life_saves(user_id,save,save_version,updated_at_ms) VALUES($1,$2,$3,$4)
-         ON CONFLICT(user_id) DO UPDATE SET save=EXCLUDED.save, save_version=EXCLUDED.save_version,
+        `INSERT INTO book_life_saves(user_id,book_id,save,save_version,updated_at_ms) VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT(user_id,book_id) DO UPDATE SET save=EXCLUDED.save, save_version=EXCLUDED.save_version,
            updated_at_ms=EXCLUDED.updated_at_ms, updated_at=now()
          WHERE book_life_saves.updated_at_ms <= EXCLUDED.updated_at_ms`,
-        [userId, JSON.stringify(save), version, updatedAt]);
-      return this.getSave(userId);
+        [userId, bookId, JSON.stringify(save), version, updatedAt]);
+      return this.getSave(userId, bookId);
     },
-    async deleteSave(userId) {
-      await pool.query("DELETE FROM book_life_saves WHERE user_id=$1", [userId]);
+    async deleteSave(userId, bookId) {
+      if (bookId) await pool.query("DELETE FROM book_life_saves WHERE user_id=$1 AND book_id=$2", [userId, bookId]);
+      else await pool.query("DELETE FROM book_life_saves WHERE user_id=$1", [userId]);
     },
   };
 } else {
@@ -118,15 +136,40 @@ if (process.env.DATABASE_URL) {
     async userByToken(tokenHash) {
       return data.users.find(u => u.token_hash === tokenHash && u.token_expires_at > Date.now()) || null;
     },
-    async getSave(userId) { return data.saves[userId] || null; },
-    async putSave(userId, save, version, updatedAt) {
+    _books(userId) {
       const cur = data.saves[userId];
-      if (!cur || cur.updatedAt <= updatedAt) {
-        data.saves[userId] = { save, version, updatedAt }; persist();
+      if (!cur) { data.saves[userId] = { books: {} }; }
+      else if (!cur.books) { // 舊格式遷移
+        const bid = (cur.save && cur.save.bookId) || "book-default";
+        data.saves[userId] = { books: { [bid]: cur } };
       }
-      return data.saves[userId];
+      return data.saves[userId].books;
     },
-    async deleteSave(userId) { delete data.saves[userId]; persist(); },
+    async getSave(userId, bookId = "book-default") {
+      const books = this._books(userId);
+      const s = books[bookId];
+      return s ? Object.assign({}, s, { bookId }) : null;
+    },
+    async listSaves(userId) {
+      const books = this._books(userId);
+      return Object.entries(books).map(([bookId, s]) => ({ bookId, version: s.version, updatedAt: s.updatedAt,
+        title: s.save && s.save.bookTitle, eraId: s.save && s.save.eraId,
+        playerName: s.save && s.save.player && s.save.player.name, day: s.save && s.save.day }))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    async putSave(userId, save, version, updatedAt, bookId = "book-default") {
+      const books = this._books(userId);
+      const cur = books[bookId];
+      if (!cur || cur.updatedAt <= updatedAt) {
+        books[bookId] = { save, version, updatedAt }; persist();
+      }
+      return Object.assign({}, books[bookId], { bookId });
+    },
+    async deleteSave(userId, bookId) {
+      if (bookId) { const books = this._books(userId); delete books[bookId]; }
+      else delete data.saves[userId];
+      persist();
+    },
   };
 }
 
@@ -195,28 +238,36 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { token: await issueToken(user), username: name });
     }
 
-    if (p === "/api/save") {
+    if (p === "/api/books" || p === "/api/save") {
       const user = await authUser(req);
       if (!user) return send(res, 401, { error: "請先登入" });
+      const validBookId = id => typeof id === "string" && /^[\w-]{1,64}$/.test(id) ? id : "book-default";
+      if (p === "/api/books") {
+        if (req.method !== "GET") return send(res, 405, { error: "method" });
+        return send(res, 200, { books: await store.listSaves(user.id) });
+      }
       if (req.method === "GET") {
-        const s = await store.getSave(user.id);
-        return send(res, 200, s ? { save: s.save, version: s.version, updatedAt: s.updatedAt }
-                                 : { save: null, version: 0, updatedAt: 0 });
+        const bookId = validBookId(url.searchParams.get("bookId") || "book-default");
+        const s = await store.getSave(user.id, bookId);
+        return send(res, 200, s ? { save: s.save, version: s.version, updatedAt: s.updatedAt, bookId }
+                                 : { save: null, version: 0, updatedAt: 0, bookId });
       }
       if (req.method === "PUT") {
         const body = await readBody(req);
         if (!body.save || typeof body.save !== "object" || !body.save.player)
           return send(res, 400, { error: "存檔格式不正確" });
+        const bookId = validBookId(body.bookId || body.save.bookId || "book-default");
         const updatedAt = Number(body.updatedAt) || Date.now();
-        const version = Number(body.version) || Number(body.save.version) || 3;
-        const cur = await store.getSave(user.id);
+        const version = Number(body.version) || Number(body.save.version) || 4;
+        const cur = await store.getSave(user.id, bookId);
         if (cur && cur.updatedAt > updatedAt)
-          return send(res, 409, { error: "雲端有較新的存檔", save: cur.save, version: cur.version, updatedAt: cur.updatedAt });
-        const saved = await store.putSave(user.id, body.save, version, updatedAt);
-        return send(res, 200, { ok: true, updatedAt: saved.updatedAt, version: saved.version });
+          return send(res, 409, { error: "雲端有較新的存檔", save: cur.save, version: cur.version, updatedAt: cur.updatedAt, bookId });
+        const saved = await store.putSave(user.id, body.save, version, updatedAt, bookId);
+        return send(res, 200, { ok: true, updatedAt: saved.updatedAt, version: saved.version, bookId });
       }
       if (req.method === "DELETE") {
-        await store.deleteSave(user.id);
+        const q = url.searchParams.get("bookId");
+        await store.deleteSave(user.id, q ? validBookId(q) : null);
         return send(res, 200, { ok: true });
       }
       return send(res, 405, { error: "method" });
