@@ -2165,6 +2165,20 @@ if (typeof document !== "undefined") {
     toast._t = setTimeout(() => el.classList.add("hidden"), 2600);
   }
 
+  /* ── Material 底部導覽：劇情／訊息／人物／書架／更多 ── */
+  function switchView(view) {
+    const screen = $("game-screen");
+    if (!screen) return;
+    if (view === "library") { openLibrary(); return; } // 書架以 bottom sheet 開啟
+    screen.dataset.activeView = view;
+    document.querySelectorAll(".m3-nav-item").forEach(el => {
+      const active = el.dataset.nav === view;
+      el.classList.toggle("active", active);
+      el.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   /* ── 設定畫面 ── */
   function renderEraCards() {
     $("era-cards").innerHTML = Object.values(ERAS).map(e => `
@@ -2211,6 +2225,7 @@ if (typeof document !== "undefined") {
     state = migrateState(s);
     $("setup-screen").classList.add("hidden");
     $("game-screen").classList.remove("hidden");
+    switchView("story");
     renderAll(true);
     saveGame(state);
   }
@@ -2274,8 +2289,12 @@ if (typeof document !== "undefined") {
 
     const unreadTotal = unreadCount(state);
     $("msg-unread-hint").textContent = unreadTotal ? `${unreadTotal} 則未讀` : "可引用回覆";
-    const msgBtn = $("btn-messages");
-    if (msgBtn) msgBtn.textContent = unreadTotal ? `📩 訊息 (${unreadTotal})` : "📩 訊息";
+    ["nav-msg-badge", "top-msg-badge"].forEach(id => {
+      const badge = $(id);
+      if (!badge) return;
+      badge.textContent = unreadTotal > 99 ? "99+" : String(unreadTotal);
+      badge.classList.toggle("hidden", !unreadTotal);
+    });
     $("messages-body").innerHTML = allNpcs(state).map(n => {
       const thread = (state.threads && state.threads[n.id]) || [];
       const last = thread[thread.length - 1];
@@ -3064,6 +3083,17 @@ if (typeof document !== "undefined") {
       toast("📚 目前這本已存進書架，設定身份開新書吧");
     });
 
+    document.querySelectorAll(".m3-nav-item").forEach(el =>
+      el.addEventListener("click", () => switchView(el.dataset.nav)));
+    $("btn-messages-top").addEventListener("click", () => switchView("messages"));
+    $("btn-persona-top").addEventListener("click", () => openPersonaEditor());
+    $("btn-more-top").addEventListener("click", () => switchView("more"));
+    $("fab-action").addEventListener("click", () => {
+      switchView("story");
+      const input = $("player-input");
+      input.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => input.focus(), 250);
+    });
     $("btn-library").addEventListener("click", openLibrary);
     $("btn-library-setup").addEventListener("click", openLibrary);
     document.querySelectorAll("[data-close-library]").forEach(el =>

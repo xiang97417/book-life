@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>穿書人生｜互動對話角色扮演</title>
 <meta name="description" content="互動對話角色扮演：自訂身份與人設，台詞由你說，劇情由你改。">
-<meta name="theme-color" content="#1d1712">
+<meta name="theme-color" content="#fff8ec">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
@@ -101,7 +101,7 @@
             <textarea id="f-world-background" rows="3" maxlength="400" placeholder="例如：大靖王朝末年，朝堂兩派相爭，江湖與廟堂暗通款曲；女子亦可經商入仕。"></textarea>
           </label>
         </div>
-        <p class="setup-note">💡 進遊戲後，右上角「✏️ 人設／背景」隨時可以改：你的身份、性格、錢、世界背景，連 NPC 的名字、性格、跟你的關係都能改，立刻生效。</p>
+        <p class="setup-note">💡 進遊戲後，「更多 → 人設／背景」隨時可以改：你的身份、性格、錢、世界背景，連 NPC 的名字、性格、跟你的關係都能改，立刻生效。</p>
 
         <button type="submit" class="btn btn-gold btn-big">✦ 睜開眼睛，進入書中 ✦</button>
         <p class="setup-note">玩法：用自己的話輸入「行動」或「台詞」，遊戲絕不會替你說話。<br>文件可以閱讀、簽署、拒絕、談判；道具可以獲得與使用；生意可以討價還價。</p>
@@ -111,18 +111,13 @@
 </section>
 
 <!-- ══════════ 遊戲主畫面 ══════════ -->
-<section id="game-screen" class="game-screen hidden">
-  <header class="topbar">
-    <div class="topbar-title">📖 穿書人生 <span id="tb-era" class="tb-era"></span></div>
+<section id="game-screen" class="game-screen hidden" data-active-view="story">
+  <header class="topbar m3-top-app-bar">
+    <div class="topbar-title"><span class="app-mark" aria-hidden="true">📖</span><span class="app-title-text">穿書人生</span> <span id="tb-era" class="tb-era"></span></div>
     <div class="topbar-actions">
-      <button id="btn-library" class="btn btn-small">📚 書架</button>
-      <button id="btn-messages" class="btn btn-small">📩 訊息</button>
-      <button id="btn-account" class="btn btn-small">👤 登入／註冊</button>
-      <button id="btn-persona" class="btn btn-small btn-gold">✏️ 人設／背景</button>
-      <button id="btn-save" class="btn btn-small">💾 存檔</button>
-      <button id="btn-load" class="btn btn-small">📂 讀檔</button>
-      <button id="btn-help" class="btn btn-small">❓ 玩法</button>
-      <button id="btn-restart" class="btn btn-small btn-danger">↺ 重開</button>
+      <button id="btn-messages-top" class="icon-btn" type="button" aria-label="訊息">📩<span id="top-msg-badge" class="nav-badge hidden"></span></button>
+      <button id="btn-persona-top" class="icon-btn" type="button" aria-label="人設與背景">✏️</button>
+      <button id="btn-more-top" class="icon-btn" type="button" aria-label="更多功能">⋮</button>
     </div>
   </header>
 
@@ -153,38 +148,63 @@
     </div>
 
     <aside class="side-col">
-      <div class="panel" id="panel-identity">
+      <div class="panel m3-card" id="panel-identity" data-view="people">
         <h3>🪪 身份卡 <button type="button" id="btn-persona-side" class="panel-edit-btn">✏️ 改人設</button></h3>
         <div id="identity-body"></div>
       </div>
-      <div class="panel">
+      <div class="panel m3-card" data-view="messages">
         <h3>📩 訊息 <span class="panel-hint" id="msg-unread-hint">可引用回覆</span></h3>
         <div id="messages-body"></div>
       </div>
-      <div class="panel">
+      <div class="panel m3-card" data-view="people">
         <h3>👥 人物關係 <button type="button" id="btn-add-npc-side" class="panel-edit-btn">➕ 新增人物</button></h3>
         <div id="npc-body"></div>
       </div>
-      <div class="panel">
+      <div class="panel m3-card" data-view="more">
         <h3>🎒 背包道具 <span class="panel-hint">點道具可使用</span></h3>
         <div id="inventory-body"></div>
       </div>
-      <div class="panel">
+      <div class="panel m3-card" data-view="more">
         <h3>🗂️ 文件匣 <span class="panel-hint">點文件可閱讀</span></h3>
         <div id="documents-body"></div>
       </div>
-      <div class="panel">
+      <div class="panel m3-card" data-view="more">
         <h3>🎯 劇情任務</h3>
         <div id="quests-body"></div>
       </div>
+
+      <div class="panel m3-card" data-view="more">
+        <h3>⚙️ 更多功能</h3>
+        <div class="m3-list">
+          <button id="btn-library" class="m3-list-item" type="button"><span class="m3-list-icon">📚</span><span class="m3-list-text">我的書架<small>切換／開新書，每本獨立存檔</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-messages" class="m3-list-item" type="button"><span class="m3-list-icon">📩</span><span class="m3-list-text">訊息<small>跟人物聊天、引用回覆</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-persona" class="m3-list-item" type="button"><span class="m3-list-icon">✏️</span><span class="m3-list-text">人設／背景<small>身份、世界、人物隨時可改</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-account" class="m3-list-item" type="button"><span class="m3-list-icon">👤</span><span class="m3-list-text">登入／註冊<small>雲端存檔，換手機不消失</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-save" class="m3-list-item" type="button"><span class="m3-list-icon">💾</span><span class="m3-list-text">存檔<small>立即保存目前進度</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-load" class="m3-list-item" type="button"><span class="m3-list-icon">📂</span><span class="m3-list-text">讀檔<small>讀取最近一次存檔</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-help" class="m3-list-item" type="button"><span class="m3-list-icon">❓</span><span class="m3-list-text">玩法說明<small>行動、說話、文件、道具</small></span><span class="m3-chevron">›</span></button>
+          <button id="btn-restart" class="m3-list-item m3-list-danger" type="button"><span class="m3-list-icon">↺</span><span class="m3-list-text">開新書<small>目前這本保留在書架</small></span><span class="m3-chevron">›</span></button>
+        </div>
+      </div>
     </aside>
   </main>
+
+  <button id="fab-action" class="m3-fab" type="button" aria-label="輸入行動或台詞"><span aria-hidden="true">✍️</span><span class="fab-label">行動</span></button>
+
+  <nav class="m3-bottom-nav" aria-label="主要導覽">
+    <button type="button" class="m3-nav-item active" data-nav="story" aria-selected="true"><span class="m3-nav-icon">📖</span><span class="m3-nav-label">劇情</span></button>
+    <button type="button" class="m3-nav-item" data-nav="messages" aria-selected="false"><span class="m3-nav-icon">💬<span id="nav-msg-badge" class="nav-badge hidden"></span></span><span class="m3-nav-label">訊息</span></button>
+    <button type="button" class="m3-nav-item" data-nav="people" aria-selected="false"><span class="m3-nav-icon">👥</span><span class="m3-nav-label">人物</span></button>
+    <button type="button" class="m3-nav-item" data-nav="library" aria-selected="false"><span class="m3-nav-icon">📚</span><span class="m3-nav-label">書架</span></button>
+    <button type="button" class="m3-nav-item" data-nav="more" aria-selected="false"><span class="m3-nav-icon">☰</span><span class="m3-nav-label">更多</span></button>
+  </nav>
 </section>
 
 <!-- ══════════ 文件閱讀（紙面 UI） ══════════ -->
 <div id="doc-modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-backdrop" data-close-doc></div>
-  <div class="paper" id="doc-paper">
+  <div class="paper m3-sheet" id="doc-paper">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <button class="paper-close" data-close-doc aria-label="關閉">✕</button>
     <div id="doc-content"></div>
     <div id="doc-actions" class="doc-actions"></div>
@@ -194,7 +214,8 @@
 <!-- ══════════ 人設／背景編輯器（隨時可改） ══════════ -->
 <div id="persona-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="人設與背景設定">
   <div class="modal-backdrop" data-close-persona></div>
-  <div class="paper persona-paper">
+  <div class="paper m3-sheet persona-paper">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <button class="paper-close" data-close-persona aria-label="關閉">✕</button>
     <h2 class="persona-h">✏️ 人設／背景設定</h2>
     <p class="persona-sub">隨時改、立刻生效：身份卡、NPC 對話、之後生成的文件都會用新設定。存檔會記住。</p>
@@ -266,7 +287,8 @@
 <!-- ══════════ 書架（多本書切換） ══════════ -->
 <div id="library-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="我的書架">
   <div class="modal-backdrop" data-close-library></div>
-  <div class="paper persona-paper">
+  <div class="paper m3-sheet persona-paper">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <button class="paper-close" data-close-library aria-label="關閉">✕</button>
     <h2 class="persona-h">📚 我的書架</h2>
     <p class="persona-sub">每本書是獨立的故事與存檔，隨時切換、互不影響；登入後每本都同步雲端。</p>
@@ -281,7 +303,8 @@
 <!-- ══════════ 訊息（聊天式，可引用回覆） ══════════ -->
 <div id="messages-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="訊息">
   <div class="modal-backdrop" data-close-messages></div>
-  <div class="paper chat-paper">
+  <div class="paper m3-sheet chat-paper">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <button class="paper-close" data-close-messages aria-label="關閉">✕</button>
     <h2 class="persona-h">📩 訊息</h2>
     <div id="chat-threads" class="chat-threads"></div>
@@ -299,7 +322,8 @@
 <!-- ══════════ 帳號登入／雲端存檔 ══════════ -->
 <div id="account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="帳號與雲端存檔">
   <div class="modal-backdrop" data-close-account></div>
-  <div class="paper account-paper">
+  <div class="paper m3-sheet account-paper">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <button class="paper-close" data-close-account aria-label="關閉">✕</button>
     <h2 class="persona-h">👤 帳號與雲端存檔</h2>
     <p class="persona-sub">登入後進度自動同步雲端：換手機、刪掉重裝、更新 App，登入同一帳號就接著玩。訪客模式也能玩，進度存在本機。</p>
@@ -330,7 +354,8 @@
 <!-- ══════════ 說明 ══════════ -->
 <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-backdrop" data-close-help></div>
-  <div class="paper help-paper">
+  <div class="paper m3-sheet help-paper">
+    <div class="sheet-handle" aria-hidden="true"></div>
     <button class="paper-close" data-close-help aria-label="關閉">✕</button>
     <h2>玩法說明</h2>
     <div class="help-body">
@@ -340,16 +365,16 @@
         <li>移動：「前往市集」「去公司」「回房間休息」</li>
         <li>交談：說話模式直接開口，或行動模式「問沈掌櫃最近的行情」</li>
         <li>談生意：說話模式出價「這批貨我出八千，成交嗎？」數字會被讀懂；也可以在文件上按「談判」</li>
-        <li>文件：點右側文件匣閱讀，可簽署／拒絕／談判，簽了真的扣錢或入帳</li>
+        <li>文件：在「更多」文件匣點文件閱讀，可簽署／拒絕／談判，簽了真的扣錢或入帳</li>
         <li>道具：點背包道具使用，效果都很大（大筆金錢、聲望躍升、全恢復、情報與談判籌碼）；談判中亮出信物／證據，對方底線會退讓</li>
-        <li>訊息：右側「📩 訊息」跟每位人物聊天，自己打字傳送，可引用回覆對方的訊息；文件送達時對方也會傳訊息來</li>
+        <li>訊息：底部「訊息」跟每位人物聊天，自己打字傳送，可引用回覆對方的訊息；文件送達時對方也會傳訊息來</li>
         <li>簽名：簽合約時要用手指／滑鼠在簽名板親手簽名，簽名會印在合約上</li>
-        <li>書架：右上「📚 書架」同時開多本書、隨時切換，每本獨立存檔</li>
+        <li>書架：底部「書架」同時開多本書、隨時切換，每本獨立存檔</li>
         <li>設定錄入：資產寫「一棟別墅」就真的住別墅、沒有房東；住所也可以在設定／人設裡直接選</li>
         <li>探索：「調查四周」「翻找書桌」可能找到道具、信件或觸發事件</li>
         <li>經營：「打理生意」「工作」「修煉」推進時間並改變數值</li>
         <li>送禮：「把玉佩送給林姑娘」提升好感</li>
-        <li>改人設：右上角「✏️ 人設／背景」隨時改你的身份、性格、目標、錢、世界背景，以及每位 NPC 的名字、性格與跟你的關係，立刻生效；也可以在說話時問 NPC「我們是什麼關係？」「你覺得我是怎樣的人？」</li>
+        <li>改人設：「更多 → 人設／背景」隨時改你的身份、性格、目標、錢、世界背景，以及每位 NPC 的名字、性格與跟你的關係，立刻生效；也可以在說話時問 NPC「我們是什麼關係？」「你覺得我是怎樣的人？」</li>
         <li>自動場景：說「去海邊」「前往夜市」「去他家」「場景切換到醫院」，場景會自動建立並切過去（任何你說的地方都可以）</li>
         <li>自動人物：說「遇到一個叫小明的人」「我朋友阿哲來了」「我的秘書來了」，新人物會自動加入人物關係與訊息</li>
         <li>自己加人物：人物關係面板「➕ 新增人物」，填名字、身份、性格、關係、好感與所在場景，立刻加入；自訂人物可編輯、刪除</li>

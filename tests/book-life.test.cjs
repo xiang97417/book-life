@@ -187,4 +187,14 @@ ok(appSource.includes("fillNewNpcEditor")&&appSource.includes("btn-add-npc-side"
 const indexSource=fs.readFileSync(require("path").join(__dirname,"../index.html"),"utf8");
 ok(indexSource.includes('id="p-npc-add"')&&indexSource.includes('id="p-npc-trust"')&&indexSource.includes('id="p-npc-location"')&&indexSource.includes('id="p-npc-delete"'),"人設編輯器含新增/好感/場景/刪除欄位");
 
+// 1.4.0 Android Material UI 靜態檢查
+ok(indexSource.includes("m3-top-app-bar")&&indexSource.includes("m3-bottom-nav"),"Material top app bar + bottom navigation 存在");
+ok(["story","messages","people","library","more"].every(v=>indexSource.includes(`data-nav="${v}"`)),"底部導覽五個目的地：劇情/訊息/人物/書架/更多");
+ok(indexSource.includes('id="fab-action"')&&indexSource.includes("m3-fab"),"FAB 行動按鈕存在");
+ok(indexSource.includes("m3-sheet")&&indexSource.includes("sheet-handle"),"文件/選單為 bottom sheet");
+ok(indexSource.includes("m3-list-item")&&indexSource.includes('data-view="messages"')&&indexSource.includes('data-view="people"')&&indexSource.includes('data-view="more"'),"卡片分區與 Material list 存在");
+ok(cssSource.includes("env(safe-area-inset-bottom")&&cssSource.includes("min-height:48px")&&cssSource.includes("prefers-color-scheme:dark"),"safe area、48px 觸控目標、深色模式");
+ok(appSource.includes("function switchView")&&appSource.includes("nav-msg-badge"),"導覽切換與未讀徽章邏輯存在");
+ok(!appSource.includes('msgBtn.textContent'),"訊息按鈕不再覆寫 list item 內容");
+
 console.log(`\nALL ${n} TESTS PASS`);
