@@ -312,3 +312,9 @@ input,textarea,select{font-family:inherit}
 .panel-edit-btn:hover{background:#fff3d6}
 .identity-world{margin-top:8px;padding-top:8px;border-top:1px dotted var(--line)}
 @media (max-width:900px){.persona-actions .btn{flex:1}.persona-actions #p-npc-reset{flex-basis:100%}}
+
+/* 帳號／雲端存檔 */
+.account-box { border: 1px solid var(--gold, #b98a2f); border-radius: 12px; padding: 12px 14px; margin: 14px 0; background: rgba(185,138,47,.08); text-align: center; }
+.account-box p { margin: 0 0 10px; font-size: 14px; line-height: 1.6; }
+.account-paper { max-width: 460px; }
+.account-status { text-align: center; margin: 8px 0 14px; line-height: 1.6; }

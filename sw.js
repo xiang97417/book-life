@@ -1,6 +1,6 @@
 // 《穿書人生》 service worker: cache the app shell for offline play.
 // Bump CACHE_VERSION whenever app files change.
-const CACHE_VERSION = 'book-life-v1';
+const CACHE_VERSION = 'book-life-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -31,6 +31,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  if (new URL(request.url).pathname.startsWith('/api/')) return; // 帳號/雲端存檔永不快取
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 

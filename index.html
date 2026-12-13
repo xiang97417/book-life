@@ -26,6 +26,11 @@
       <h1 class="game-title">穿書人生</h1>
       <p class="game-sub">你睜開眼，已經是書裡的人。<br>身份由你定，台詞由你說，命運由你改。</p>
 
+      <div class="account-box">
+        <p id="account-box">☁️ 訪客模式也能玩；登入後進度自動雲端存檔，換手機、更新 App 都不會消失。</p>
+        <button id="btn-account-setup" class="btn btn-gold" type="button">👤 登入／註冊（雲端存檔）</button>
+      </div>
+
       <div id="continue-box" class="continue-box hidden">
         <p>📖 發現上次的存檔：<strong id="continue-info"></strong></p>
         <button id="btn-continue" class="btn btn-gold">繼續上次的故事</button>
@@ -94,6 +99,7 @@
   <header class="topbar">
     <div class="topbar-title">📖 穿書人生 <span id="tb-era" class="tb-era"></span></div>
     <div class="topbar-actions">
+      <button id="btn-account" class="btn btn-small">👤 登入／註冊</button>
       <button id="btn-persona" class="btn btn-small btn-gold">✏️ 人設／背景</button>
       <button id="btn-save" class="btn btn-small">💾 存檔</button>
       <button id="btn-load" class="btn btn-small">📂 讀檔</button>
@@ -214,6 +220,38 @@
   </div>
 </div>
 
+
+<!-- ══════════ 帳號登入／雲端存檔 ══════════ -->
+<div id="account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="帳號與雲端存檔">
+  <div class="modal-backdrop" data-close-account></div>
+  <div class="paper account-paper">
+    <button class="paper-close" data-close-account aria-label="關閉">✕</button>
+    <h2 class="persona-h">👤 帳號與雲端存檔</h2>
+    <p class="persona-sub">登入後進度自動同步雲端：換手機、刪掉重裝、更新 App，登入同一帳號就接著玩。訪客模式也能玩，進度存在本機。</p>
+    <p id="account-status" class="account-status"></p>
+    <form id="account-form" onsubmit="return false">
+      <div class="form-grid">
+        <label class="span2">帳號（2–20 字，中文也可以）
+          <input id="acc-username" type="text" maxlength="20" autocomplete="username" placeholder="例如：云卿">
+        </label>
+        <label class="span2">密碼（至少 6 個字）
+          <input id="acc-password" type="password" autocomplete="current-password" placeholder="請記住你的密碼">
+        </label>
+      </div>
+      <div class="persona-actions">
+        <button type="button" id="btn-register" class="btn">註冊新帳號</button>
+        <button type="button" id="btn-login" class="btn btn-gold">登入</button>
+      </div>
+    </form>
+    <div class="persona-actions">
+      <button type="button" id="btn-sync-now" class="btn">☁️ 立即同步</button>
+      <button type="button" id="btn-logout" class="btn btn-ghost hidden">登出（存檔保留）</button>
+      <button type="button" class="btn" data-close-account>關閉</button>
+    </div>
+    <p class="persona-note">本機與雲端都有存檔時，以較新的那份為準；離線時先存本機，連上網路自動補同步。登出不會刪掉任何存檔。</p>
+  </div>
+</div>
+
 <!-- ══════════ 說明 ══════════ -->
 <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-backdrop" data-close-help></div>
@@ -236,7 +274,7 @@
       </ul>
       <h4>數值</h4>
       <p>金錢、聲望、健康、精力與每位 NPC 的好感都會隨你的選擇改變。精力耗盡就休息；每過一天，簽好的合約會帶來被動收入，市況也會波動。</p>
-      <p class="help-note">本遊戲為規則型敘事引擎（無外部 AI），NPC 依你的關鍵字、金額與關係狀態回應。進度自動存於本機瀏覽器。</p>
+      <p class="help-note">本遊戲為規則型敘事引擎（無外部 AI），NPC 依你的關鍵字、金額與關係狀態回應。進度自動存於本機，登入帳號後同步雲端，換裝置或更新 App 都不會消失。</p>
     </div>
   </div>
 </div>

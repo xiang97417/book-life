@@ -1,0 +1,1 @@
+{"dependencies":{"pg":"^8.13.0"},"engines":{"node":">=18"},"name":"book-life-server","private":true,"scripts":{"check":"node --check server.mjs && node --check test.mjs","start":"node server.mjs","test":"node test.mjs"},"type":"module","version":"1.0.0"}

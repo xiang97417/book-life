@@ -327,7 +327,8 @@ function migrateState(state) {
   if (state.world.background == null) state.world.background = era.desc;
   if (!state.npcPersonas || typeof state.npcPersonas !== "object") state.npcPersonas = {};
   if (!state.flags) state.flags = {};
-  state.version = 2;
+  if (!state.savedAt) state.savedAt = 0; // v3：存檔時間戳，雲端合併以新者勝
+  state.version = 3;
   return state;
 }
 
@@ -434,7 +435,7 @@ function createGame(setup) {
 const era = ERAS[setup.era] || ERAS.ancient;
 const rngSeed = Math.floor(Math.random() * 1e9);
 const state = {
-version: 2,
+version: 3, savedAt: Date.now(),
 rngSeed, rngCalls: 0,
 eraId: era.id,
 player: {
@@ -1316,17 +1317,50 @@ checkQuests(state);
 return state;
 }
 
-/* ───────────────────────── 存檔 ───────────────────────── */
+/* ───────────────────────── 存檔（本機 + 雲端，更新不遺失） ─────────────────────────
+   本機存檔永遠保留（離線、登出、更新 App 都不會消失），並留一份備份；
+   登入後自動同步到雲端，換裝置登入同一帳號即可接續。
+   合併規則：以 savedAt 時間戳較新者勝；明確捨棄存檔會記墓碑時間，
+   避免舊雲端存檔在下次登入時「復活」。 */
 const SAVE_KEY = "book-life-save-v1";
-function saveGame(state) {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); return true; }
-  catch (e) { return false; }
+const SAVE_BACKUP_KEY = "book-life-save-backup-v1";
+const SAVE_DELETED_KEY = "book-life-save-deleted-at";
+const AUTH_KEY = "book-life-auth-v1";
+function saveGame(state, opts) {
+  try {
+    migrateState(state);
+    if (!opts || !opts.keepTimestamp) state.savedAt = Date.now();
+    const prev = localStorage.getItem(SAVE_KEY);
+    if (prev) localStorage.setItem(SAVE_BACKUP_KEY, prev); // 覆寫前留備份
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    localStorage.removeItem(SAVE_DELETED_KEY);
+    if (typeof window !== "undefined" && window.__bookLifeOnSave) window.__bookLifeOnSave(state);
+    return true;
+  } catch (e) { return false; }
 }
 function loadGame() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem(SAVE_BACKUP_KEY);
+    return raw ? migrateState(JSON.parse(raw)) : null;
   } catch (e) { return null; }
+}
+function discardSave() {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(SAVE_BACKUP_KEY);
+    localStorage.setItem(SAVE_DELETED_KEY, String(Date.now()));
+  } catch (e) {}
+}
+function saveDeletedAt() {
+  try { return Number(localStorage.getItem(SAVE_DELETED_KEY)) || 0; } catch (e) { return 0; }
+}
+/* 純函式合併：回傳應採用的存檔（較新者），供 UI 與測試共用 */
+function chooseNewerSave(local, cloud, deletedAt) {
+  const lt = local ? (local.savedAt || 0) : 0;
+  const ct = cloud ? (cloud.savedAt || 0) : 0;
+  if (cloud && deletedAt && deletedAt >= ct && lt <= deletedAt) return null; // 已捨棄，不復活
+  if (cloud && ct > lt) return cloud;
+  return local || cloud || null;
 }
 
 /* ───────────────────────── UI ───────────────────────── */
@@ -1667,9 +1701,147 @@ if (typeof document !== "undefined") {
     afterAction();
   }
 
+
+  /* ── 帳號登入 + 雲端存檔 ── */
+  const API_BASE = (() => {
+    try {
+      const custom = localStorage.getItem("book-life-api");
+      if (custom) return custom.replace(/\/$/, "");
+    } catch (e) {}
+    const h = location.hostname;
+    // 由獨立伺服器供應（Render/自架/本機開發有 port）→ 同源；
+    // GitHub Pages 或 App 內嵌（localhost 無 port）→ 連獨立伺服器
+    if (location.protocol.startsWith("http") && h && !h.endsWith("github.io") && !(h === "localhost" && !location.port)) return "";
+    return "https://book-life.onrender.com";
+  })();
+  let auth = null;
+  try { auth = JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch (e) {}
+  let syncTimer = null, syncing = false, lastSyncText = "";
+
+  function setAuth(a) {
+    auth = a;
+    try {
+      if (a) localStorage.setItem(AUTH_KEY, JSON.stringify(a));
+      else localStorage.removeItem(AUTH_KEY); // 登出只清 token，本機存檔保留
+    } catch (e) {}
+    renderAccount();
+  }
+  async function api(path, opts) {
+    const r = await fetch(API_BASE + path, Object.assign({}, opts, {
+      headers: Object.assign({ "Content-Type": "application/json" },
+        auth ? { Authorization: "Bearer " + auth.token } : {},
+        (opts && opts.headers) || {}),
+    }));
+    const json = await r.json().catch(() => null);
+    return { status: r.status, json };
+  }
+  function renderAccount() {
+    const label = auth ? `👤 ${auth.username}` : "👤 登入／註冊";
+    const tb = $("btn-account"); if (tb) tb.textContent = label;
+    const box = $("account-box");
+    if (box) box.innerHTML = auth
+      ? `☁️ 已登入 <strong>${esc(auth.username)}</strong>，進度自動同步雲端，換手機登入同一帳號就能接著玩。${lastSyncText ? `<br><small>${esc(lastSyncText)}</small>` : ""}`
+      : `☁️ 目前是訪客模式，進度只存在這台裝置。登入後自動雲端存檔，換手機、更新 App 都不會消失。`;
+    const st = $("account-status");
+    if (st) st.innerHTML = auth
+      ? `已登入：<strong>${esc(auth.username)}</strong>${lastSyncText ? `<br><small>${esc(lastSyncText)}</small>` : ""}`
+      : "尚未登入（訪客模式也能玩，進度存在本機）";
+    const lo = $("btn-logout"); if (lo) lo.classList.toggle("hidden", !auth);
+    const form = $("account-form"); if (form) form.classList.toggle("hidden", !!auth);
+  }
+  function applyCloudSave(cloud) {
+    migrateState(cloud);
+    saveGame(cloud, { keepTimestamp: true });
+    if (state && !$("game-screen").classList.contains("hidden")) {
+      state = cloud; renderAll(true);
+    } else {
+      showSetup();
+    }
+  }
+  async function syncToCloud(manual) {
+    if (!auth) { if (manual) toast("💾 已存本機（登入後可同步雲端）"); return false; }
+    const local = state || loadGame();
+    if (!local) { if (manual) toast("目前沒有存檔可同步"); return false; }
+    if (syncing) return false;
+    syncing = true;
+    try {
+      const { status, json } = await api("/api/save", {
+        method: "PUT",
+        body: JSON.stringify({ save: local, version: local.version || 3, updatedAt: local.savedAt || Date.now() }),
+      });
+      if (status === 200) {
+        lastSyncText = "雲端存檔已同步 " + new Date().toLocaleTimeString("zh-TW", { hour12: false });
+        renderAccount();
+        if (manual) toast("☁️ 已同步到雲端");
+        return true;
+      }
+      if (status === 409 && json && json.save) {
+        const winner = chooseNewerSave(local, json.save, saveDeletedAt());
+        if (winner === json.save) { applyCloudSave(json.save); toast("☁️ 已載入雲端較新的存檔"); }
+        return true;
+      }
+      if (status === 401) { setAuth(null); toast("登入已過期，請重新登入（本機存檔還在）"); }
+      else if (manual) toast("☁️ 同步失敗，進度已存本機，連上網路會自動再同步");
+      return false;
+    } catch (e) {
+      if (manual) toast("☁️ 目前離線，進度已存本機，連上網路會自動同步");
+      return false;
+    } finally { syncing = false; }
+  }
+  function scheduleCloudSync() {
+    if (!auth) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => syncToCloud(false), 1500);
+  }
+  window.__bookLifeOnSave = () => scheduleCloudSync();
+  window.addEventListener("online", () => scheduleCloudSync());
+
+  /* 登入後合併：雲端較新→載入；本機較新→上傳；已捨棄→刪雲端不復活 */
+  async function mergeCloudSave() {
+    if (!auth) return;
+    try {
+      const { status, json } = await api("/api/save");
+      if (status === 401) { setAuth(null); return; }
+      if (status !== 200) return;
+      const cloud = json.save ? migrateState(json.save) : null;
+      if (cloud && !cloud.savedAt) cloud.savedAt = json.updatedAt || 0;
+      const local = loadGame();
+      const deletedAt = saveDeletedAt();
+      if (cloud && deletedAt >= (cloud.savedAt || 0) && (!local || (local.savedAt || 0) <= deletedAt)) {
+        await api("/api/save", { method: "DELETE" });
+        return;
+      }
+      const winner = chooseNewerSave(local, cloud, deletedAt);
+      if (winner && winner === cloud) {
+        applyCloudSave(cloud);
+        toast("☁️ 已從雲端載入你的存檔");
+      } else if (local) {
+        await syncToCloud(false);
+      }
+    } catch (e) { /* 離線：本機存檔照常玩，連上後自動同步 */ }
+  }
+  async function doAuth(kind) {
+    const username = $("acc-username").value.trim();
+    const password = $("acc-password").value;
+    if (!username || !password) { toast("請輸入帳號和密碼"); return; }
+    try {
+      const { status, json } = await api("/api/auth/" + kind, {
+        method: "POST", body: JSON.stringify({ username, password }),
+      });
+      if (status !== 200) { toast("⚠️ " + ((json && json.error) || "登入失敗，請稍後再試")); return; }
+      setAuth({ token: json.token, username: json.username });
+      $("acc-password").value = "";
+      toast(kind === "register" ? "🎉 註冊成功，進度會自動存雲端" : "👋 歡迎回來，" + json.username);
+      await mergeCloudSave();
+      renderAccount();
+    } catch (e) {
+      toast("⚠️ 連不上伺服器（第一次可能要等約一分鐘喚醒），本機進度不受影響");
+    }
+  }
+
   /* ── 事件綁定 ── */
   document.addEventListener("DOMContentLoaded", () => {
-    renderEraCards(); renderPresets(); showSetup();
+    renderEraCards(); renderPresets(); showSetup(); renderAccount(); mergeCloudSave();
 
     $("setup-form").addEventListener("submit", e => {
       e.preventDefault();
@@ -1697,7 +1869,8 @@ if (typeof document !== "undefined") {
       if (saved) startGame(saved);
     });
     $("btn-new-game").addEventListener("click", () => {
-      localStorage.removeItem(SAVE_KEY);
+      discardSave();
+      if (auth) api("/api/save", { method: "DELETE" }).catch(() => {});
       showSetup();
       toast("舊存檔已捨棄，重新設定身份吧");
     });
@@ -1717,8 +1890,10 @@ if (typeof document !== "undefined") {
       }
     });
 
-    $("btn-save").addEventListener("click", () => {
-      toast(state && saveGame(state) ? "💾 已存檔（進度也自動保存）" : "存檔失敗");
+    $("btn-save").addEventListener("click", async () => {
+      if (!state || !saveGame(state)) { toast("存檔失敗"); return; }
+      if (auth) { clearTimeout(syncTimer); await syncToCloud(true); }
+      else toast("💾 已存檔（進度也自動保存；登入可同步雲端）");
     });
     $("btn-load").addEventListener("click", () => {
       const saved = loadGame();
@@ -1726,8 +1901,9 @@ if (typeof document !== "undefined") {
       else toast("沒有找到存檔");
     });
     $("btn-restart").addEventListener("click", () => {
-      if (confirm("確定要捨棄目前進度，重新穿書嗎？")) {
-        localStorage.removeItem(SAVE_KEY);
+      if (confirm("確定要捨棄目前進度，重新穿書嗎？（雲端存檔也會一併刪除）")) {
+        discardSave();
+        if (auth) api("/api/save", { method: "DELETE" }).catch(() => {});
         state = null;
         showSetup();
       }
@@ -1781,6 +1957,22 @@ if (typeof document !== "undefined") {
       toast("✏️ 人設／背景已更新，立刻生效");
     });
 
+    const openAccount = () => { renderAccount(); $("account-modal").classList.remove("hidden"); };
+    const closeAccount = () => $("account-modal").classList.add("hidden");
+    $("btn-account").addEventListener("click", openAccount);
+    $("btn-account-setup").addEventListener("click", openAccount);
+    document.querySelectorAll("[data-close-account]").forEach(el =>
+      el.addEventListener("click", closeAccount));
+    $("btn-login").addEventListener("click", () => doAuth("login"));
+    $("btn-register").addEventListener("click", () => doAuth("register"));
+    $("btn-sync-now").addEventListener("click", async () => {
+      if (!auth) { toast("請先登入"); return; }
+      await mergeCloudSave(); await syncToCloud(true); renderAccount();
+    });
+    $("btn-logout").addEventListener("click", () => {
+      setAuth(null);
+      toast("已登出，本機存檔保留，雲端存檔也還在");
+    });
     $("btn-help").addEventListener("click", () => $("help-modal").classList.remove("hidden"));
     document.querySelectorAll("[data-close-help]").forEach(el =>
       el.addEventListener("click", () => $("help-modal").classList.add("hidden")));
@@ -1794,5 +1986,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, pendingDocs, applyPersonaEdit, migrateState, npcDef, allNpcs, makeDocument };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument };
 }
