@@ -334,8 +334,9 @@ function migrateState(state) {
   if (!state.threads || typeof state.threads !== "object") state.threads = {};
   if (!state.savedAt) state.savedAt = 0; // v3：存檔時間戳，雲端合併以新者勝
   state.version = 4;
-  state.facts = parseWorldFacts(state);
   ensureThreads(state);
+  // 每次載入都依目前身份／背景／資產／住所重算，不能沿用舊存檔的 facts。
+  normalizeWorldState(state);
   return state;
 }
 
@@ -444,29 +445,43 @@ const HOUSING_LABELS = { villa:"別墅", mansion:"豪宅／莊園", apartment:"�
 function factText(state) {
   const p = state.player || {};
   return [p.housingText, p.background, p.assets, p.backstory, p.goals, p.org,
-    state.world && state.world.background].filter(Boolean).join("；");
+    p.personality, p.appearance, state.world && state.world.background].filter(Boolean).join("；");
 }
 function hasFact(text, re) {
-  // 否定句不算擁有：「沒有別墅」「不是房東」不觸發
-  const m = text.match(re);
-  if (!m) return false;
-  const before = text.slice(Math.max(0, m.index - 6), m.index);
-  return !/(沒有|沒|無|不是|並非|不住|未有)$/.test(before.trim());
+  // 否定句不算擁有：「沒有別墅」不觸發；但後文真的買了別墅仍要辨認。
+  const flags = re.flags.includes("g") ? re.flags : re.flags + "g";
+  const globalRe = new RegExp(re.source, flags);
+  let m;
+  while ((m = globalRe.exec(text))) {
+    const before = text.slice(Math.max(0, m.index - 8), m.index);
+    if (!/(沒有|沒|無|不是|並非|不住|未有|買不起|租不起)[^；，。]*$/.test(before.trim())) return true;
+    if (m.index === globalRe.lastIndex) globalRe.lastIndex++;
+  }
+  return false;
+}
+function detectedHousing(text) {
+  if (hasFact(text, /別墅|獨棟|透天|villa/i)) return "villa";
+  if (hasFact(text, /豪宅|莊園|大宅|宅邸|mansion/i)) return "mansion";
+  if (hasFact(text, /府邸|王府|侯府|宮苑|皇宮/)) return "palace";
+  if (hasFact(text, /山莊|門派|宗門/)) return "sect";
+  if (hasFact(text, /自有公寓|自己的公寓|買下公寓|公寓一棟|大平層|自己的房子|自有住宅|買了房/)) return "apartment";
+  if (hasFact(text, /出租屋|租房|租屋|租的|房東|套房|雅房/)) return "rental";
+  if (hasFact(text, /宿舍|客棧|旅館|酒店房間/)) return "dorm";
+  if (hasFact(text, /公寓|有房|住家|住宅/)) return "apartment";
+  return "";
 }
 function parseWorldFacts(state) {
   const p = state.player || {};
   const text = factText(state);
   const explicit = cleanText(p.housing, 20);
-  let housing = explicit || "";
-  if (!housing) {
-    if (hasFact(text, /別墅|獨棟|透天|villa/i)) housing = "villa";
-    else if (hasFact(text, /豪宅|莊園|大宅|宅邸|mansion/i)) housing = "mansion";
-    else if (hasFact(text, /府邸|王府|侯府|宮苑|皇宮/)) housing = "palace";
-    else if (hasFact(text, /山莊|門派|宗門/)) housing = "sect";
-    else if (hasFact(text, /出租屋|租房|租屋|租的|房東|套房|雅房/)) housing = "rental";
-    else if (hasFact(text, /宿舍|客棧|旅館|酒店房間/)) housing = "dorm";
-    else if (hasFact(text, /公寓|大平層|自己的房子|自有住宅|買了房|有房|住家|住宅/)) housing = "apartment";
-  }
+  const detected = detectedHousing(text);
+  let housing = explicit || detected;
+  // 舊存檔常把住所欄位存成預設 rental；身份／資產明寫住別墅、擁有多棟別墅時，
+  // 自有別墅／豪宅必須勝過殘留的出租屋預設，不能再出現房東。
+  if ((detected === "villa" || detected === "mansion") &&
+      (!explicit || ["rental", "dorm", "inn", "apartment"].includes(explicit))) housing = detected;
+  else if (detected === "apartment" && ["rental", "dorm", "inn"].includes(explicit) &&
+      hasFact(text, /自有公寓|自己的公寓|買下公寓|自己的房子|自有住宅|買了房/)) housing = detected;
   const era = ERAS[state.eraId] || ERAS.ancient;
   if (!housing) housing = state.eraId === "modern" ? "rental" : state.eraId === "business" ? "villa" : state.eraId === "wuxia" ? "inn" : "palace";
   const ownedHome = ["villa","mansion","apartment","palace","sect"].includes(housing);
@@ -493,9 +508,59 @@ function parseWorldFacts(state) {
     identityKeywords: [p.background, p.personality].filter(Boolean).join(" "),
   };
 }
+function isContractDocument(doc) {
+  return !!doc && (doc.deal !== "none" || ["合約", "婚書", "地契", "契約", "協議"].includes(doc.type));
+}
+function documentKind(doc) {
+  if (isContractDocument(doc)) return "contract";
+  if (doc && doc.type === "書信") return "letter";
+  return "file";
+}
+function normalizeWorldState(state) {
+  state.facts = parseWorldFacts(state);
+  const facts = state.facts;
+  // 把被別墅資產修正的住所寫回玩家設定，人設編輯器與之後存檔都一致。
+  if (facts.hasVilla) state.player.housing = facts.housing;
+  else if (facts.housing === "apartment" && ["rental", "dorm", "inn"].includes(state.player.housing)) state.player.housing = "apartment";
+
+  if (facts.noLandlord && state.npcPersonas && state.npcPersonas.landlord) {
+    const ov = state.npcPersonas.landlord;
+    // 清掉舊存檔／人設編輯器整包存回的房東覆寫；自訂名字、性格等仍保留。
+    if (/房東|出租屋|公寓/.test(ov.role || "")) delete ov.role;
+    if (/房東|出租屋|公寓/.test(ov.relationship || "")) delete ov.relationship;
+    if (/房東|房租|出租屋/.test(ov.secret || "")) delete ov.secret;
+    delete ov.location;
+  }
+
+  if (Array.isArray(state.inventory)) {
+    state.inventory.forEach(item => {
+      if (item.id !== "key") return;
+      if (facts.hasVilla) {
+        item.name = "別墅鑰匙";
+        item.desc = "你自家別墅的大門鑰匙，推門就是庭院與客廳。 效果：回家好好休息，健康精力全恢復";
+      } else if (facts.housing === "apartment") {
+        item.name = "公寓鑰匙";
+        item.desc = "你自有公寓的鑰匙，住得安心，沒有房東催租。 效果：回家好好休息，健康精力全恢復";
+      } else if (facts.housing === "rental") {
+        item.name = "公寓鑰匙";
+        item.desc = "出租屋的鑰匙，也是你重生人生的起點。 效果：回家好好休息，健康精力全恢復";
+      }
+    });
+  }
+
+  if (Array.isArray(state.documents)) {
+    state.documents.forEach(doc => {
+      // 舊版把書信／文件也簽成「已簽署」；非合約只應是已讀／已回覆。
+      if (!isContractDocument(doc) && doc.status === "signed") {
+        doc.status = doc.repliedAt || doc.replyCount ? "replied" : "read";
+        delete doc.signature; delete doc.signer; delete doc.signedDay; delete doc.signedPeriod;
+      }
+    });
+  }
+  return facts;
+}
 function refreshWorldFacts(state) {
   migrateState(state);
-  state.facts = parseWorldFacts(state);
   return state.facts;
 }
 function homeLocationId(state) {
@@ -589,6 +654,34 @@ function receiveMessage(state, npcId, text) {
   if (!npc) return null;
   const msg = addThreadMessage(state, npcId, "npc", text);
   pushLog(state, "system", null, `📩 ${npc.name} 傳來訊息：「${text}」（點右側「訊息」可引用回覆）`);
+  return msg;
+}
+
+/* 在文件／書信彈窗裡直接用手機回覆寄件人，引用原文並同步到聊天串 */
+function replyToDocument(state, docId, text) {
+  migrateState(state); ensureThreads(state);
+  const doc = (state.documents || []).find(d => d.id === docId);
+  const content = cleanText(text, 500);
+  if (!doc || !doc.npcId || !content) return null;
+  const npc = npcDef(state, doc.npcId);
+  if (!npc) return null;
+  const excerpt = cleanText(doc.body, 120);
+  const quoteText = `《${doc.title}》${excerpt}${doc.body.length > 120 ? "…" : ""}`;
+  const msg = addThreadMessage(state, doc.npcId, "player", content,
+    { quoteText, docId: doc.id, docTitle: doc.title, status: "read" });
+  state.npcs[doc.npcId].met = true;
+  doc.replyCount = (doc.replyCount || 0) + 1;
+  doc.repliedAt = Date.now();
+  doc.lastReply = content;
+  if (!isContractDocument(doc)) doc.status = "replied";
+  pushLog(state, "player-say", state.player.name, content,
+    { threadNpcId: doc.npcId, messageId: msg.id, quoteText, docId: doc.id, noThread: true });
+  changeTrust(state, doc.npcId, 2, "親自回覆訊息");
+  const threadBefore = (state.threads[doc.npcId] || []).length;
+  respondToSpeech(state, content, doc.npcId);
+  (state.threads[doc.npcId] || []).slice(threadBefore).forEach(m => { m.docId = doc.id; m.docTitle = doc.title; });
+  advanceTime(state, 1);
+  checkQuests(state);
   return msg;
 }
 
@@ -707,10 +800,10 @@ if (!merged.goals) merged.goals = "";
 merged.avatar = ov.avatar || (ov.name ? ov.name[0] : base.avatar);
   // 設定一致性：自有住所就沒有房東——王阿姨改為社區鄰居、不再住你家
   const facts = state.facts || parseWorldFacts(state);
-  if (id === "landlord" && facts.noLandlord && !ov.role) {
+  if (id === "landlord" && facts.noLandlord) {
     merged.role = "社區鄰居，熱心腸";
     merged.location = "cafe";
-    merged.relationship = ov.relationship || "相熟的鄰居";
+    merged.relationship = (ov.relationship && !/房東|出租屋|公寓/.test(ov.relationship)) ? ov.relationship : "相熟的鄰居";
     merged.greet = ["哎喲，你那別墅住得還舒服吧？有空來咖啡館坐坐。", "年輕人事業做得好，住處也氣派，阿姨替你高興。"];
     merged.secret = "王阿姨名下其實有十幾套房，是隱形富婆，最近想找人合夥投資。";
   }
@@ -722,11 +815,29 @@ function npcsAt(state, locationId) { return allNpcs(state).filter(n => n.locatio
 function presentNpcs(state) { return npcsAt(state, state.locationId);}
 function locationDef(state, id) { return allLocations(state).find(l => l.id === id) || eraOf(state).locations[0]; }
 
+function itemDef(state, itemId) {
+const base = eraOf(state).items[itemId];
+if (!base) return null;
+const def = Object.assign({}, base);
+if (itemId === "key") {
+  const facts = state.facts || parseWorldFacts(state);
+  if (facts.hasVilla) {
+    def.name = "別墅鑰匙";
+    def.desc = "你自家別墅的大門鑰匙，推門就是庭院與客廳。";
+    def.useText = "你回到自己的別墅，管家已備好熱茶。你在沙發上難得地放鬆下來，補了個好覺。";
+  } else if (facts.housing === "apartment") {
+    def.name = "公寓鑰匙";
+    def.desc = "你自有公寓的鑰匙，住得安心，沒有房東催租。";
+    def.useText = "你回到自己的公寓，鎖上門，難得地放鬆下來，補了個好覺。";
+  }
+}
+return def;
+}
 function addItem(state, itemId, qty, silent) {
-const def = eraOf(state).items[itemId];
+const def = itemDef(state, itemId);
 if (!def) return null;
 const existing = state.inventory.find(i => i.id === itemId);
-if (existing) existing.qty += (qty || 1);
+if (existing) { existing.qty += (qty || 1); existing.name = def.name; existing.icon = def.icon; existing.desc = def.desc + (itemPowerText(itemId) ? " " + itemPowerText(itemId) : ""); }
 else state.inventory.push({ id: itemId, name: def.name, icon: def.icon, desc: def.desc + (itemPowerText(itemId) ? " " + itemPowerText(itemId) : ""), qty: qty || 1});
 if (!silent) pushLog(state, "system", null, `🎒 獲得道具：${def.icon} ${def.name}`);
 return def;
@@ -816,7 +927,9 @@ const tpl = pool.length? pick(state, pool): pick(state, era.docs);
 const doc = makeDocument(state, tpl);
 state.documents.unshift(doc);
 pushLog(state, "event", null, `📬 有人送來一份新文件：《${doc.title}》（來自 ${doc.from}），已放入文件匣。`, { title: "新文件送達"});
-if (doc.npcId) receiveMessage(state, doc.npcId, `文件《${doc.title}》我送到了，你看完記得回我——簽不簽、價錢怎麼談，都可以直接傳訊息跟我說。`);
+if (doc.npcId) receiveMessage(state, doc.npcId, isContractDocument(doc)
+  ? `文件《${doc.title}》我送到了，你看完記得回我——簽不簽、價錢怎麼談，都可以直接傳訊息跟我說。`
+  : `我傳了《${doc.title}》給你，點開就能用手機回覆我，我等你。`);
 }
 }
 
@@ -873,6 +986,11 @@ pushLog(state, "system", null, "😰 你心神不寧，精力 -5。或許該調�
 /* ───────────────────────── 文件與談判 ───────────────────────── */
 function signDocument(state, doc, signature) {
 const era = eraOf(state);
+if (!isContractDocument(doc)) {
+  if (doc.status === "pending") doc.status = "read";
+  pushLog(state, "system", null, `📱 《${doc.title}》是${doc.type}，不用簽署。點開它就能在下方用手機回覆${doc.from}。`);
+  return;
+}
 if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
 if (doc.deal === "expense" && state.player.money < doc.amount) {
 pushLog(state, "system", null, `⚠️ 你的金錢不足（需要 ${fmt(doc.amount)} ${era.currency}，你只有 ${fmt(state.player.money)}），無法簽署。先談判壓價，或去賺錢吧。`);
@@ -917,6 +1035,11 @@ checkQuests(state);
 }
 
 function rejectDocument(state, doc) {
+if (!isContractDocument(doc)) {
+  if (doc.status === "pending") doc.status = "read";
+  pushLog(state, "system", null, `📱 《${doc.title}》是${doc.type}，已標記為已讀；想回應的話，點開文件用手機回覆${doc.from}。`);
+  return;
+}
 if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
 doc.status = "rejected";
 state.negotiation = null;
@@ -1060,7 +1183,7 @@ function revealSecret(state){
 function useItem(state, itemId) {
 const era = eraOf(state);
 const inv = state.inventory.find(i => i.id === itemId);
-const def = era.items[itemId];
+const def = itemDef(state, itemId);
 if (!inv ||!def) { pushLog(state, "system", null, "你沒有這個道具。"); return;}
 const keepers = ["jade", "token", "key", "phone", "seal", "sword"];
 const pw = ITEM_POWER[itemId] || {};
@@ -1372,7 +1495,7 @@ return state;
 if (/查看四周|環顧|看看周圍|觀察|四周/.test(t)) { lookAround(state); advanceTime(state, 1); return state;}
 if (/查看文件|看文件|文件匣|打開文件|讀文件/.test(t)) {
 const docs = pendingDocs(state);
-if (docs.length) pushLog(state, "system", null, `🗂️ 待處理文件：${docs.map(d => `《${d.title}》（${d.type}，來自 ${d.from}${d.deal!== "none"? "，" + fmt(d.amount) + " " + era.currency: ""}）`).join("；")}。點右側文件即可閱讀、簽署、拒絕或談判。`);
+if (docs.length) pushLog(state, "system", null, `🗂️ 待處理文件：${docs.map(d => `《${d.title}》（${d.type}，來自 ${d.from}${d.deal!== "none"? "，" + fmt(d.amount) + " " + era.currency: ""}）`).join("；")}。點文件即可閱讀；合約可簽署／談判，書信可在彈窗裡用手機回覆。`);
 else pushLog(state, "system", null, "🗂️ 目前沒有待處理的文件。探索或推進劇情，可能會有新文件送達。");
 return state;
 }
@@ -1398,14 +1521,16 @@ return state;
 // ── 文件操作（文字版）──
 const docMention = state.documents.find(d => d.status === "pending" && (t.includes(d.title) || t.includes(d.type)));
 if (/簽署|簽字|簽約|落款|畫押/.test(t)) {
-const doc = docMention || pendingDocs(state)[0];
+const doc = (docMention && isContractDocument(docMention)) ? docMention : pendingDocs(state).find(isContractDocument);
 if (doc) signDocument(state, doc);
+else if (docMention) signDocument(state, docMention);
 else pushLog(state, "system", null, "目前沒有待簽署的文件。");
 advanceTime(state, 1); maybeEvent(state); return state;
 }
 if (/拒絕|不簽|退回文件|撕掉/.test(t)) {
-const doc = docMention || pendingDocs(state)[0];
+const doc = (docMention && isContractDocument(docMention)) ? docMention : pendingDocs(state).find(isContractDocument);
 if (doc) rejectDocument(state, doc);
+else if (docMention) rejectDocument(state, docMention);
 else pushLog(state, "system", null, "目前沒有可拒絕的文件。");
 advanceTime(state, 1); return state;
 }
@@ -1685,6 +1810,8 @@ function saveDeletedAt(bookId) {
 }
 /* 純函式合併：回傳應採用的存檔（較新者），供 UI 與測試共用 */
 function chooseNewerSave(local, cloud, deletedAt) {
+  if (local) migrateState(local);
+  if (cloud) migrateState(cloud);
   const lt = local ? (local.savedAt || 0) : 0;
   const ct = cloud ? (cloud.savedAt || 0) : 0;
   if (cloud && deletedAt && deletedAt >= ct && lt <= deletedAt) return null; // 已捨棄，不復活
@@ -1864,14 +1991,14 @@ if (typeof document !== "undefined") {
       : `<div class="empty-note">背包是空的，去探索吧</div>`;
     document.querySelectorAll("[data-item]").forEach(el => {
       el.addEventListener("click", () => {
-        pushLog(state, "player-act", state.player.name, `使用${eraOf(state).items[el.dataset.item].name}`);
+        pushLog(state, "player-act", state.player.name, `使用${(state.inventory.find(i => i.id === el.dataset.item) || {}).name || el.dataset.item}`);
         useItem(state, el.dataset.item);
         advanceTime(state, 1);
         afterAction();
       });
     });
 
-    const statusLabel = { pending: ["待處理", "st-pending"], signed: ["已簽署", "st-signed"], rejected: ["已拒絕", "st-rejected"] };
+    const statusClass = { pending: "st-pending", signed: "st-signed", rejected: "st-rejected", replied: "st-signed", read: "st-pending" };
     $("documents-body").innerHTML = state.documents.length
       ? state.documents.map(d => `
           <button type="button" class="doc-row" data-doc="${d.id}">
@@ -1880,7 +2007,7 @@ if (typeof document !== "undefined") {
               <div class="doc-title">《${esc(d.title)}》</div>
               <div class="doc-meta">${d.type} · 來自 ${esc(d.from)}${d.deal !== "none" ? " · " + fmt(d.amount) + " " + era.currency : ""}</div>
             </span>
-            <span class="doc-status ${statusLabel[d.status][1]}">${statusLabel[d.status][0]}</span>
+            <span class="doc-status ${statusClass[d.status] || "st-pending"}">${documentStatusLabel(d)}</span>
           </button>`).join("")
       : `<div class="empty-note">文件匣是空的</div>`;
     document.querySelectorAll("[data-doc]").forEach(el => {
@@ -2081,27 +2208,67 @@ if (typeof document !== "undefined") {
       const hint = $("signature-hint"); if (hint) hint.textContent = "尚未簽名";
     });
   }
+  function documentStatusLabel(doc) {
+    const kind = documentKind(doc);
+    if (doc.status === "pending") return kind === "letter" ? "待回覆" : kind === "file" ? "待閱讀" : "待處理";
+    if (doc.status === "signed") return "已簽署";
+    if (doc.status === "rejected") return "已拒絕";
+    if (doc.status === "replied") return "已回覆";
+    if (doc.status === "read") return "已讀";
+    return doc.status || "";
+  }
   function openDocument(docId, keepOpen) {
+    migrateState(state);
     const doc = state.documents.find(d => d.id === docId);
     if (!doc) return;
     openDocId = docId;
     const era = eraOf(state);
-    const statusText = { pending: "待處理", signed: "已簽署生效", rejected: "已拒絕" }[doc.status];
+    const kind = documentKind(doc);
+    const isContract = kind === "contract";
+    const statusText = documentStatusLabel(doc) + (isContract && doc.status === "signed" ? "生效" : "");
+    const termsTitle = isContract ? "📋 條款明細" : kind === "letter" ? "💌 訊息重點" : "📌 文件重點";
+    const partyHtml = isContract
+      ? `立約人：${esc(doc.from)}<br>相對人：${esc(state.player.name)}（${esc(state.player.org)}）`
+      : kind === "letter"
+        ? `寄信人：${esc(doc.from)}<br>收信人：${esc(state.player.name)}`
+        : `文件來源：${esc(doc.from)}<br>收件人：${esc(state.player.name)}`;
+    const sealText = isContract
+      ? (doc.status === "signed" ? "已簽署" : doc.status === "rejected" ? "已拒絕" : esc(state.player.org))
+      : (doc.status === "replied" ? "已回覆" : doc.status === "read" ? "已讀" : kind === "letter" ? "待回覆" : "待閱讀");
+    const docReplies = doc.npcId
+      ? ((state.threads && state.threads[doc.npcId]) || []).filter(m => m.docId === doc.id)
+      : [];
+    const replyHistory = docReplies.length ? `
+      <div class="doc-reply-history">
+        <h4>📱 手機回覆紀錄</h4>
+        ${docReplies.map(m => `<div class="doc-reply-bubble ${m.from}">${m.from === "player" ? "你" : esc(doc.from)}：${esc(m.text)}<small>${m.from === "player" ? "已讀 ✓✓" : "剛剛回覆"}</small></div>`).join("")}
+      </div>` : "";
+    const replyBox = doc.npcId ? `
+      <div class="doc-reply-box">
+        <h4>📱 用手機回覆${esc(doc.from)}</h4>
+        <p>直接在這裡打字回覆，會引用這封${kind === "letter" ? "訊息" : "文件"}並同步到你們的聊天串。</p>
+        <div class="doc-reply-composer">
+          <textarea id="doc-reply-input" rows="2" maxlength="500" placeholder="回覆${esc(doc.from)}……"></textarea>
+          <button type="button" class="btn btn-gold" id="doc-reply-send">傳送回覆</button>
+        </div>
+      </div>` : "";
     $("doc-content").innerHTML = `
       <div style="text-align:center"><span class="doc-type-tag">${esc(doc.type)}</span></div>
       <h2 class="doc-h">${esc(doc.title)}</h2>
       <div class="doc-from">來自 ${esc(doc.from)} · 第 ${doc.dayReceived} 天送達 · ${statusText}</div>
       <div class="doc-body">${esc(doc.body)}</div>
-      <div class="doc-terms"><h4>📋 條款明細</h4><ul>${doc.terms.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
+      <div class="doc-terms"><h4>${termsTitle}</h4><ul>${doc.terms.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>
       ${doc.deal !== "none" ? `<div class="doc-amount">${doc.deal === "income" ? "對方支付你" : "你需支付"}：${fmt(doc.amount)} ${era.currency}${doc.amount !== doc.originalAmount ? ` <span style="font-size:13px;color:var(--ink-soft)">（原價 ${fmt(doc.originalAmount)}，已談判）</span>` : ""}</div>` : ""}
       <div class="doc-sign-row">
-        <div>立約人：${esc(doc.from)}<br>相對人：${esc(state.player.name)}（${esc(state.player.org)}）
-          ${doc.status === "signed" ? `<div class="doc-signed-info">✍️ 簽署人：${esc(doc.signer || state.player.name)}<br>簽署日期：第 ${doc.signedDay || doc.dayReceived} 天 ${esc(doc.signedPeriod || "")} · 本合約已生效
+        <div>${partyHtml}
+          ${isContract && doc.status === "signed" ? `<div class="doc-signed-info">✍️ 簽署人：${esc(doc.signer || state.player.name)}<br>簽署日期：第 ${doc.signedDay || doc.dayReceived} 天 ${esc(doc.signedPeriod || "")} · 本合約已生效
           ${doc.signature ? `<img class="signature-img" alt="親筆簽名" src="${doc.signature}">` : ""}</div>` : ""}
         </div>
-        <div class="doc-seal ${doc.status === "signed" ? "signed" : ""}">${doc.status === "signed" ? "已簽署" : doc.status === "rejected" ? "已拒絕" : esc(state.player.org)}</div>
+        <div class="doc-seal ${doc.status === "signed" || doc.status === "replied" ? "signed" : ""}">${sealText}</div>
       </div>
-      ${doc.status === "pending" ? `<div class="signature-box">
+      ${replyHistory}
+      ${replyBox}
+      ${isContract && doc.status === "pending" ? `<div class="signature-box">
         <h4>✍️ 親筆簽名</h4>
         <p>用手指或滑鼠在下方簽下你的名字，簽名會印在合約上，簽署才算生效。</p>
         <canvas id="signature-pad" width="640" height="200"></canvas>
@@ -2110,12 +2277,34 @@ if (typeof document !== "undefined") {
           <span id="signature-hint" class="persona-note" style="margin:0">尚未簽名</span>
         </div>
       </div>` : ""}`;
+    const replySend = $("doc-reply-send");
+    if (replySend) {
+      const sendDocReply = () => {
+        const input = $("doc-reply-input");
+        const text = input.value.trim();
+        if (!text) { toast("📱 先打一句回覆吧"); input.focus(); return; }
+        replySend.disabled = true;
+        replySend.textContent = "傳送中…";
+        const msg = replyToDocument(state, doc.id, text);
+        if (!msg) { replySend.disabled = false; replySend.textContent = "傳送回覆"; toast("回覆失敗，請再試一次"); return; }
+        markThreadRead(state, doc.npcId);
+        renderAll(true);
+        saveGame(state);
+        openDocument(doc.id, true);
+        toast(`📱 已回覆${doc.from}，對方也回訊息了`);
+      };
+      replySend.addEventListener("click", sendDocReply);
+      $("doc-reply-input").addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendDocReply(); }
+      });
+    }
     const actions = $("doc-actions");
-    if (doc.status === "pending") {
+    if (isContract && doc.status === "pending") {
       actions.innerHTML = `
         <button type="button" class="btn btn-sign" id="doc-sign">✍️ 簽署${doc.deal !== "none" ? "（" + fmt(doc.amount) + " " + era.currency + "）" : ""}</button>
         ${doc.deal !== "none" ? `<button type="button" class="btn btn-gold" id="doc-negotiate">🤝 談判議價</button>` : ""}
-        <button type="button" class="btn btn-reject" id="doc-reject">🚫 拒絕</button>`;
+        <button type="button" class="btn btn-reject" id="doc-reject">🚫 拒絕</button>
+        <button type="button" class="btn" data-close-doc>關閉</button>`;
       setupSignaturePad();
       $("doc-sign").addEventListener("click", () => {
         if (!signatureDrawn || !signatureData) {
@@ -2128,7 +2317,7 @@ if (typeof document !== "undefined") {
         signDocument(state, doc, signatureData);
         advanceTime(state, 1);
         closeDocument(); afterAction();
-        toast(doc.status === "signed" ? "✍️ 文件已簽署生效" : "⚠️ 無法簽署，請查看劇情提示");
+        toast(doc.status === "signed" ? "✍️ 合約已簽署生效" : "⚠️ 無法簽署，請查看劇情提示");
       });
       const negBtn = $("doc-negotiate");
       if (negBtn) negBtn.addEventListener("click", () => {
@@ -2145,10 +2334,24 @@ if (typeof document !== "undefined") {
         advanceTime(state, 1);
         closeDocument(); afterAction();
       });
+    } else if (!isContract && doc.status === "pending") {
+      actions.innerHTML = `
+        <button type="button" class="btn btn-gold" id="doc-focus-reply">📱 回覆${esc(doc.from)}</button>
+        <button type="button" class="btn" id="doc-mark-read">✓ 標記已讀</button>
+        <button type="button" class="btn" data-close-doc>關閉</button>`;
+      $("doc-focus-reply").addEventListener("click", () => {
+        const input = $("doc-reply-input");
+        if (input) { input.scrollIntoView({ behavior: "smooth", block: "center" }); input.focus(); }
+      });
+      $("doc-mark-read").addEventListener("click", () => {
+        doc.status = "read";
+        renderAll(false); saveGame(state); openDocument(doc.id, true);
+        toast("✓ 已標記為已讀");
+      });
     } else {
       actions.innerHTML = `<button type="button" class="btn" data-close-doc>關閉</button>`;
-      actions.querySelector("[data-close-doc]").addEventListener("click", closeDocument);
     }
+    actions.querySelectorAll("[data-close-doc]").forEach(el => el.addEventListener("click", closeDocument));
     $("doc-modal").classList.remove("hidden");
   }
   function closeDocument() {
@@ -2549,5 +2752,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId };
 }

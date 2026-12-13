@@ -1,4 +1,4 @@
-// 穿書人生 1.2.0 迴歸測試：訊息回覆/簽名/道具/設定錄入/切換書籍
+// 穿書人生 1.2.1 迴歸測試：訊息回覆/簽名/道具/設定錄入/切換書籍
 global.localStorage = { _:{}, getItem(k){return this._[k]||null}, setItem(k,v){this._[k]=String(v)}, removeItem(k){delete this._[k]} };
 const assert = require("assert");
 const g = require("../app.js");
@@ -15,7 +15,7 @@ ok(s.log.some(e=>e.text.includes("設定已錄入世界")),"開場宣告設定�
 ok(s.log.some(e=>e.text.includes("沒有房東")),"開場敘事提及別墅無房東");
 // 明確選住所覆蓋
 let sRent=g.createGame({era:"modern",name:"阿明",housing:"rental",assets:"一棟別墅",money:10000});
-ok(sRent.facts.housing==="rental"&&!sRent.facts.noLandlord,"明確選出租屋時保留房東");
+ok(sRent.facts.housing==="villa"&&sRent.facts.noLandlord,"舊存檔殘留出租屋預設不能蓋過別墅資產");
 // 改人設即時生效
 g.applyPersonaEdit(sRent,{player:{housing:"villa",assets:"海邊別墅"}});
 ok(sRent.facts.housing==="villa"&&g.locationDef(sRent,"home").name.includes("別墅"),"改人設住所立刻變別墅");
@@ -23,6 +23,37 @@ ok(g.npcDef(sRent,"landlord").location!=="home","改人設後房東離開你家"
 // 否定句
 let sNo=g.createGame({era:"modern",name:"小貧",background:"沒有別墅的普通人",assets:"",money:1000});
 ok(sNo.facts.housing!=="villa","「沒有別墅」不誤判");
+
+// 1.2.1：使用者截圖的既有存檔遷移（身份/資產明寫別墅，住所欄位卻殘留 rental）
+const legacyVilla=g.createGame({era:"modern",name:"蘇云卿",age:18,
+  background:"云卿集團董事長，投資眼光超前，住大別墅",
+  personality:"有仇必報，不惹事也不怕事",
+  appearance:"常穿休閒套裝，有事情時穿西裝，保鑣會在下車時為我披上大衣",
+  org:"云卿集團",assets:"市中心別墅一棟、子公司8家、海景別墅一棟、豪車車隊共計八輛",
+  housing:"rental",money:16000000});
+legacyVilla.facts={housing:"rental",housingLabel:"出租屋",ownedHome:false,hasVilla:false,noLandlord:false,assets:[],wealthTier:"鉅富"};
+legacyVilla.npcPersonas.landlord={role:"房東，刀子嘴豆腐心",relationship:"房東",secret:"王阿姨是房東"};
+const legacyKey=legacyVilla.inventory.find(i=>i.id==="key");
+legacyKey.name="公寓鑰匙"; legacyKey.desc="出租屋的鑰匙，也是你重生人生的起點。";
+const legacyLetter=legacyVilla.documents.find(d=>d.type==="書信");
+legacyLetter.status="signed"; legacyLetter.signature="data:image/png;base64,old"; legacyLetter.signer="蘇云卿";
+g.migrateState(legacyVilla);
+ok(legacyVilla.facts.housing==="villa"&&legacyVilla.player.housing==="villa","截圖存檔載入後重算為別墅");
+ok(g.locationDef(legacyVilla,"home").name==="你的別墅","截圖存檔的家是別墅不是出租屋");
+const migratedAunt=g.npcDef(legacyVilla,"landlord");
+ok(migratedAunt.role.includes("鄰居")&&migratedAunt.relationship==="相熟的鄰居"&&migratedAunt.location==="cafe","王阿姨遷移為鄰居且不在別墅");
+ok(legacyVilla.inventory.find(i=>i.id==="key").name==="別墅鑰匙","公寓鑰匙遷移為別墅鑰匙");
+ok(legacyLetter.status==="read"&&!legacyLetter.signature,"舊書信不再顯示已簽署");
+const docReply=g.replyToDocument(legacyVilla,legacyLetter.id,"週末校慶我會回去，我們當面聊。");
+ok(docReply&&docReply.docId===legacyLetter.id&&docReply.quoteText.includes("小芸的訊息"),"書信彈窗回覆引用原文並進聊天串");
+ok(legacyLetter.status==="replied"&&legacyVilla.threads.crush.some(m=>m.from==="npc"&&m.ts>=docReply.ts),"回覆書信後小芸有回應、狀態已回覆");
+g.signDocument(legacyVilla,legacyLetter,"data:image/png;base64,x");
+ok(legacyLetter.status==="replied"&&!legacyLetter.signature,"書信不能被簽署成合約");
+ok(g.documentKind(legacyLetter)==="letter"&&g.documentKind(g.pendingDocs(legacyVilla).find(d=>d.deal!=="none"))==="contract","書信與合約類型正確區分");
+// 改人設拿掉別墅並選出租屋，世界也要跟著重算
+g.applyPersonaEdit(legacyVilla,{player:{background:"普通上班族",assets:"",housing:"rental",housingText:"租的小套房"}});
+ok(legacyVilla.facts.housing==="rental"&&g.npcDef(legacyVilla,"landlord").role.includes("房東"),"改人設回出租屋後房東設定同步恢復");
+ok(legacyVilla.inventory.find(i=>i.id==="key").name==="公寓鑰匙","改回出租屋後鑰匙名稱同步");
 
 // 1) 訊息回覆
 const incoming=g.receiveMessage(s,"crush","週末校慶你來嗎？");

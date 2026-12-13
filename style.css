@@ -358,3 +358,21 @@ input,textarea,select{font-family:inherit}
 .signature-actions{display:flex;gap:9px;margin-top:10px;align-items:center}
 .signature-img{max-width:230px;max-height:90px;display:block;margin-top:6px}
 .doc-signed-info{font-size:13.5px;color:var(--ink-soft);line-height:1.8}
+
+/* 文件／書信彈窗內手機回覆 */
+.doc-reply-box{margin:22px 0 4px;border:1.5px dashed var(--gold);border-radius:12px;background:#fffdf6;padding:14px}
+.doc-reply-box h4,.doc-reply-history h4{margin:0 0 5px;color:#6b4a1f;letter-spacing:2px}
+.doc-reply-box p{margin:0 0 11px;font-size:13px;color:var(--ink-soft);line-height:1.7}
+.doc-reply-composer{display:flex;gap:9px;align-items:stretch}
+.doc-reply-composer textarea{flex:1;min-width:0;border:1.5px solid var(--line);border-radius:11px;background:#fff;padding:11px 13px;font-size:16px;line-height:1.6;resize:vertical;outline:none}
+.doc-reply-composer textarea:focus{border-color:var(--gold-bright);box-shadow:0 0 0 3px rgba(217,164,65,.22)}
+.doc-reply-composer .btn{min-width:104px;font-size:15px}
+.doc-reply-history{margin-top:20px;border-top:1px solid var(--line);padding-top:14px}
+.doc-reply-bubble{background:linear-gradient(#f3d98b,#e9bc5f);border:1px solid #c08a2d;border-radius:14px 14px 4px 14px;padding:9px 13px;margin:8px 0 8px auto;max-width:88%;line-height:1.7}
+.doc-reply-bubble small{display:block;text-align:right;color:#7a5514;font-size:11px}
+@media (max-width:560px){
+  .doc-reply-composer{flex-direction:column}
+  .doc-reply-composer .btn{width:100%;min-height:48px}
+  .doc-sign-row{gap:14px}
+}
+.doc-reply-bubble.npc{background:#fffdf4;border-color:var(--line);border-radius:14px 14px 14px 4px;margin-left:0;margin-right:auto}
