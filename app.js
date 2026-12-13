@@ -1712,7 +1712,7 @@ if (typeof document !== "undefined") {
     // 由獨立伺服器供應（Render/自架/本機開發有 port）→ 同源；
     // GitHub Pages 或 App 內嵌（localhost 無 port）→ 連獨立伺服器
     if (location.protocol.startsWith("http") && h && !h.endsWith("github.io") && !(h === "localhost" && !location.port)) return "";
-    return "https://book-life.onrender.com";
+    return "https://book-life-asuf.onrender.com";
   })();
   let auth = null;
   try { auth = JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch (e) {}
