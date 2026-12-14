@@ -334,6 +334,7 @@ function migrateState(state) {
   if (!state.bookId) state.bookId = "book-default";
   if (!state.bookTitle) state.bookTitle = (state.world && state.world.name) || era.name;
   if (!state.threads || typeof state.threads !== "object") state.threads = {};
+  if (!state.convo || typeof state.convo !== "object") state.convo = {};
   if (!Array.isArray(state.customLocations)) state.customLocations = [];
   if (!Array.isArray(state.customNpcs)) state.customNpcs = [];
   state.customLocations = state.customLocations.filter(l => l && l.id && l.name);
@@ -759,7 +760,7 @@ version: 6, savedAt: Date.now(),
 pendingScene: null, companions: [],
 bookId: setup.bookId || ("book-" + Date.now().toString(36) + Math.floor(Math.random()*1e6).toString(36)),
 bookTitle: cleanText(setup.bookTitle, 80) || cleanText(setup.worldName, 60) || era.name,
-threads: {}, facts: null, customLocations: [], customNpcs: [],
+threads: {}, convo: {}, facts: null, customLocations: [], customNpcs: [],
 rngSeed, rngCalls: 0,
 eraId: era.id,
 player: {
@@ -1117,7 +1118,7 @@ pushLog(state, "system", null, "⭐ 聲望 +3");
 state.player.dealsSigned += 1;
 if (npc) {
 changeTrust(state, npc.id, 6, "合作愉快");
-npcSay(state, npc, pick(state, [
+npcSay(state, npc, pickFresh(state, npc, [
 "合作愉快。跟你做事，就是爽快。",
 "好！我就知道沒看錯人。往後還請多多關照。",
 "簽了就好。這一局，我們雙贏。",
@@ -1154,7 +1155,7 @@ const npc = npcDef(state, doc.npcId);
 pushLog(state, "narrator", null, `你把《${doc.title}》推了回去，態度明確——這份文件，你不簽。`);
 if (npc) {
 changeTrust(state, npc.id, doc.deal === "none"? -4: -8, "被拒絕");
-npcSay(state, npc, pick(state, [
+npcSay(state, npc, pickFresh(state, npc, [
 "……好，既然你心意已決，我也不強求。只是往後，怕是難再有這樣的機會。",
 "你可想清楚了？錯過這村，可沒這店。",
 "哼。有骨氣。咱們走著瞧。",
@@ -1170,7 +1171,7 @@ pushLog(state, "system", null, `《${doc.title}》不是交易文件，沒有金
 return;
 }
 if (doc.status!== "pending") { pushLog(state, "system", null, "這份文件已經處理過了。"); return;}
-state.negotiation = { docId: doc.id, rounds: 0};
+state.negotiation = { docId: doc.id, rounds: 0, patience: 4, promptCount: 0, concessions: 0 };
 const npc = npcDef(state, doc.npcId);
 // 把 NPC 拉到玩家所在地談判（劇情上視為對方到場）
 pushLog(state, "narrator", null, `你約了${doc.from}當面談《${doc.title}》。對方準時赴約，茶盞輕響，談判開始。`);
@@ -1184,7 +1185,7 @@ npcSay(state, npc, line);
 pushLog(state, "system", null, "🤝 談判中：切換「說話」模式出價（例如「我出八千」），或說「成交」接受現價、「算了」結束談判。");
 }
 
-/* 玩家出價談判。回傳是否已處理 */
+/* 玩家出價談判。回傳是否已處理。記住彼此出價、讓步幅度合理、不跳針 */
 function negotiateOffer(state, amount) {
 const era = eraOf(state);
 const neg = state.negotiation;
@@ -1193,60 +1194,92 @@ const doc = state.documents.find(d => d.id === neg.docId);
 if (!doc || doc.status!== "pending") { state.negotiation = null; return false;}
 const npc = npcDef(state, doc.npcId);
 neg.rounds += 1;
+neg.patience = neg.patience == null ? 4 : neg.patience;
 if (era.currency === "萬元" && amount >= 10000 && amount / 10000 >= doc.amount * 0.2 && amount / 10000 <= doc.amount * 3) amount = Math.round(amount / 10000);
 const say = text => { if (npc) npcSay(state, npc, text);};
+const convo = npc ? convoOf(state, npc.id) : null;
+const sameAsLast = convo && convo.lastPlayerOffer === amount;
+if (convo) convo.lastPlayerOffer = amount;
+const income = doc.deal === "income";
+// 對方付錢(income)：玩家開價越高越好，上限 doc.limit；玩家付錢(expense)：壓越低越好，底線 doc.limit
+const favorable = income ? amount <= doc.amount : amount >= doc.amount;
+const within = income ? amount <= doc.limit : amount >= doc.limit;
+const gapRatio = Math.abs(amount - doc.amount) / Math.max(1, doc.amount);
 
-if (doc.deal === "income") {
-// 對方付錢給玩家，玩家開價越高越好，對方上限 doc.limit
-if (amount <= doc.amount) {
-say(`好，就依你說的 ${fmt(amount)} ${era.currency}。簽字吧。`);
-doc.amount = amount;
-pushLog(state, "system", null, `🤝 達成共識：${fmt(amount)} ${era.currency}。點文件按「簽署」即可成交。`);
-state.negotiation = null;
-} else if (amount <= doc.limit) {
-const counter = Math.round((doc.amount + amount) / 2 / 10) * 10;
-if (neg.rounds >= 2 || amount - doc.amount < doc.amount * 0.12) {
-say(`……行吧，${fmt(amount)} ${era.currency}，就當交你這個朋友。簽字！`);
-doc.amount = amount;
-changeTrust(state, npc.id, 3, "談判讓步");
-pushLog(state, "system", null, `🤝 談判成功！價格談到 ${fmt(amount)} ${era.currency}（原價 ${fmt(doc.originalAmount)}）。點文件按「簽署」成交。`);
-state.negotiation = null;
-} else {
-say(`${fmt(amount)}？胃口不小啊。這樣，我退一步：${fmt(counter)} ${era.currency}，不能再多了。`);
-doc.amount = counter;
-pushLog(state, "system", null, `🤝 對方還價 ${fmt(counter)} ${era.currency}。你可以接受（說「成交」）、再出價，或簽署文件以現價成交。`);
+if (favorable) {
+  say(vpick(state, npc, {
+    shrewd: [`好，就依你說的 ${fmt(amount)} ${era.currency}。簽字吧，錢三日內到帳。`, `爽快，${fmt(amount)} ${era.currency} 成交。簽字！`],
+    bro: [`成了！${fmt(amount)} ${era.currency}，簽！今晚慶功！`],
+    default: [`好，就依你說的 ${fmt(amount)} ${era.currency}。簽字吧。`],
+  }));
+  doc.amount = amount;
+  pushLog(state, "system", null, `🤝 達成共識：${fmt(amount)} ${era.currency}。點文件按「簽署」即可成交。`);
+  state.negotiation = null;
+  return true;
 }
-} else {
-say(`${fmt(amount)}？！你這是獅子大開口。我的底線就在那裡，超過這個數，免談。`);
-changeTrust(state, npc.id, -5, "出價太離譜");
-pushLog(state, "system", null, "⚠️ 出價遠超對方底線，對方有些不悅。把價格降下來再試。");
+if (within) {
+  // 讓步幅度：第一輪靠攏四成、第二輪七成、第三輪或差距夠小就接受
+  const pull = neg.rounds >= 3 ? 1 : neg.rounds === 2 ? 0.7 : 0.4;
+  const counter = Math.round((doc.amount + (amount - doc.amount) * pull) / 10) * 10;
+  if (pull >= 1 || gapRatio < 0.08) {
+    say(vpick(state, npc, {
+      shrewd: [`……行吧，${fmt(amount)} ${era.currency}，就當交你這個朋友。簽字，別讓我後悔。`,
+        `好，${fmt(amount)} ${era.currency}，我認了。你把事做成，就是對我最好的回報。簽！`],
+      sly: [`嘖，${fmt(amount)} ${era.currency}……算你狠。簽吧，往後的日子還長著呢。`],
+      formal: [`好，就依 ${fmt(amount)} ${era.currency}。我這就準備簽署文件。`],
+      default: [`行，${fmt(amount)} ${era.currency} 就這麼定。簽字吧！`],
+    }));
+    doc.amount = amount;
+    changeTrust(state, npc.id, 3, "談判讓步");
+    pushLog(state, "system", null, `🤝 談判成功！價格談到 ${fmt(amount)} ${era.currency}（原價 ${fmt(doc.originalAmount)}）。點文件按「簽署」成交。`);
+    state.negotiation = null;
+  } else {
+    const prev = doc.amount;
+    doc.amount = counter;
+    neg.lastNpcOffer = counter;
+    say(vpick(state, npc, {
+      shrewd: [
+        sameAsLast ? `你剛才也是出 ${fmt(amount)}，我聽見了。這樣，我從 ${fmt(prev)} 退到 ${fmt(counter)} ${era.currency}，你也往我這邊走一步，我們就成了。`
+          : `${fmt(amount)}？胃口不小，但我欣賞敢開口的人。我退一步：${fmt(counter)} ${era.currency}。你再想想，這已經很有誠意了。`,
+        `${fmt(amount)} 我接不住，但 ${fmt(counter)} ${era.currency} 我可以。你點頭，今天就簽。`,
+      ],
+      sly: [`${fmt(amount)}？呵，你倒是敢喊。${fmt(counter)} ${era.currency}，這是我的還價，別太貪心。`],
+      formal: [`${fmt(amount)} 超出我的權限了。我能做到的是 ${fmt(counter)} ${era.currency}，請您考慮。`],
+      elder: [`年輕人，${fmt(amount)} 太過了。老夫退一步，${fmt(counter)} ${era.currency}，如何？`],
+      default: [`${fmt(amount)} 有點${income ? "高" : "低"}了。這樣，${fmt(counter)} ${era.currency}，我再退一步，你也別再${income ? "加" : "壓"}了。`],
+    }));
+    pushLog(state, "system", null, `🤝 對方還價 ${fmt(counter)} ${era.currency}。你可以接受（說「成交」）、再出價，或簽署文件以現價成交。`);
+  }
+  return true;
 }
-} else {
-// 玩家付錢，壓價越低越好，對方底線 doc.limit
-if (amount >= doc.amount) {
-say(`爽快！${fmt(amount)} ${era.currency}，成交。簽字吧。`);
-doc.amount = amount;
-pushLog(state, "system", null, `🤝 達成共識：${fmt(amount)} ${era.currency}。點文件按「簽署」即可成交。`);
-state.negotiation = null;
-} else if (amount >= doc.limit) {
-const counter = Math.round((doc.amount + amount) / 2 / 10) * 10;
-if (neg.rounds >= 2 || doc.amount - amount < doc.amount * 0.12) {
-say(`唉……${fmt(amount)} 就 ${fmt(amount)} 吧，誰讓我急著出手。簽字！`);
-doc.amount = amount;
-changeTrust(state, npc.id, 3, "談判讓步");
-pushLog(state, "system", null, `🤝 談判成功！價格壓到 ${fmt(amount)} ${era.currency}（原價 ${fmt(doc.originalAmount)}）。點文件按「簽署」成交。`);
-state.negotiation = null;
-} else {
-say(`${fmt(amount)} 太低了。這樣，${fmt(counter)} ${era.currency}，我再退一步，你也別再壓了。`);
-doc.amount = counter;
-pushLog(state, "system", null, `🤝 對方還價 ${fmt(counter)} ${era.currency}。你可以接受（說「成交」）、再出價，或簽署文件以現價成交。`);
+// 遠超底線：先亮出接近底線的還價，重複獅子大開口就離席
+neg.patience--;
+changeTrust(state, npc.id, -4, "出價太離譜");
+if (neg.patience <= 0) {
+  say(vpick(state, npc, {
+    shrewd: [`${fmt(amount)}？我讓了又讓，你還是這個數。這生意今天談不成了，文件你留著，想通了再找我。`],
+    sly: ["呵，你根本沒誠意談。告辭，咱們改天再會。"],
+    default: ["這個價我真的沒辦法。先這樣吧，你想通了再來找我。"],
+  }));
+  state.negotiation = null;
+  pushLog(state, "system", null, "🤝 對方離席，談判中斷。文件仍在，可重新約談。");
+  return true;
 }
-} else {
-say(`${fmt(amount)}？你這是打發叫花子呢。這個價，絕無可能。`);
-changeTrust(state, npc.id, -5, "壓價太狠");
-pushLog(state, "system", null, "⚠️ 出價遠低於對方底線。把價格提高一些再試。");
-}
-}
+const firm = income ? Math.round(doc.limit * 0.97 / 10) * 10 : Math.round(doc.limit * 1.03 / 10) * 10;
+const prevAmt = doc.amount;
+doc.amount = income ? Math.max(doc.amount, firm) : Math.min(doc.amount, firm);
+neg.lastNpcOffer = doc.amount;
+say(vpick(state, npc, {
+  shrewd: [
+    sameAsLast ? `又是 ${fmt(amount)}，你這是不打算讓了？我的極限在 ${fmt(doc.amount)} ${era.currency} 附近，超過這個數，我寧可不投。你再想想。`
+      : `${fmt(amount)}？！你這是獅子大開口。我把話放這：${fmt(doc.amount)} ${era.currency} 是我能到的極限附近，再高，免談。你降下來，我們還有得談。`,
+    `${fmt(amount)} 不可能，我的底線就在那裡。${fmt(doc.amount)} ${era.currency}，這是我最後的誠意，你掂量掂量。`,
+  ],
+  sly: [`${fmt(amount)}？你當我冤大頭啊。${fmt(doc.amount)} ${era.currency}，愛要不要。`],
+  formal: [`${fmt(amount)} 遠超授權範圍。我最多能做到 ${fmt(doc.amount)} ${era.currency}，請您理解。`],
+  default: [`${fmt(amount)} 太離譜了。我的底線在 ${fmt(doc.amount)} ${era.currency} 附近，你把價格${income ? "降" : "提"}下來，我們再談。`],
+}));
+pushLog(state, "system", null, `⚠️ 出價遠${income ? "超" : "低於"}對方底線，對方亮出極限 ${fmt(doc.amount)} ${era.currency}。把價格${income ? "降" : "提"}下來再試。`);
 return true;
 }
 
@@ -1357,7 +1390,7 @@ removeItem(state, itemId);
 pushLog(state, "narrator", null, `你把「${inv.name}」遞給${npc.name}。`);
 const gain = 18 + Math.floor(rand(state) * 10);
 changeTrust(state, npc.id, gain, "收到禮物");
-npcSay(state, npc, pick(state, [
+npcSay(state, npc, pickFresh(state, npc, [
 "這……太貴重了。我收下，心意我記住了。",
 "你有心了。往後有事，儘管開口。",
 "哎呀，這怎麼好意思。那我就不客氣了，謝謝你。",
@@ -1700,12 +1733,13 @@ function npcSay(state, npc, text) {
   state.npcs[npc.id].met = true;
   if (!npcCanSpeak(npc)) {
     // 不能說話的角色不開口講台詞：用動作/表情/寫字描述反應，訊息裡也是動作描述
-    const desc = pick(state, [
+    const desc = pickFresh(state, npc, [
       `${npc.name}沒有開口，只是看著你，輕輕點了點頭，眼神裡像是有很多話。`,
       `${npc.name}比了比手勢，又拿出紙筆寫給你看，神情很認真。`,
       `${npc.name}張了張嘴卻發不出聲音，伸手拉了拉你的衣袖，用表情回應你。`,
       `${npc.name}安靜地望著你，嘴角動了動，最後只是輕輕搖頭／點頭，把心意都放在眼神裡。`,
     ]);
+    const mc = convoOf(state, npc.id); mc.recentLines.push(desc); if (mc.recentLines.length > 8) mc.recentLines = mc.recentLines.slice(-8);
     const entry = { id: uid("log"), type: "narrator", speaker: null, text: desc, day: state.day, period: state.period };
     state.log.push(entry);
     const m = addThreadMessage(state, npc.id, "npc", `（動作）${desc}`);
@@ -1713,28 +1747,41 @@ function npcSay(state, npc, text) {
     if (state.log.length > 400) state.log = state.log.slice(-400);
     return;
   }
+  const convo = convoOf(state, npc.id);
+  if (convo.recentLines[convo.recentLines.length - 1] === text) {
+    // 絕不連續重複同一句：換個方式推進對話
+    text = pickFresh(state, npc, [
+      "我不想一直重複同一句。你卡住的點到底是什麼？講清楚，我們一個一個解決。",
+      "剛才那句我說過了。換你說——你真正的想法是什麼？",
+      "我們別在原地打轉了。你給我一個方向，我陪你往下走。",
+      "（看著你）你沉默，我就當你在想。想好了，告訴我你的決定。",
+    ]);
+  }
+  convo.recentLines.push(text);
+  if (convo.recentLines.length > 8) convo.recentLines = convo.recentLines.slice(-8);
+  if (/[？?]/.test(text)) convo.lastNpcQuestion = text;
   pushLog(state, "npc", npc.name, text, { role: npc.role, avatar: npc.avatar});
 }
 /* 無違禁詞：用戶講髒話/粗口原樣保留，NPC 依情緒自然反應，不消音、不裝沒聽到 */
-const STRONG_LANGUAGE = /幹你|靠北|靠腰|他媽|媽的|操你|操|幹|屌|雞掰|機掰|白痴|智障|廢物|垃圾|去死|滾蛋|王八蛋|混蛋|賤人|婊子|fuck|shit|bitch/i;
+const STRONG_LANGUAGE = /幹你|靠北|靠腰|他媽|媽的|操你|操(?!作|心|場)|幹(?!嘛|什麼|活|事|勁|練)|屌|雞掰|機掰|白痴|智障|廢物|垃圾|去死|滾蛋|王八蛋|混蛋|賤人|婊子|fuck|shit|bitch/i;
 function strongLanguageReaction(state, npc, text) {
   if (!STRONG_LANGUAGE.test(text)) return false;
   const trust = state.npcs[npc.id].trust;
   const directed = /(你|妳|他媽的你|幹你|操你|去死|滾)/.test(text);
   if (directed) {
     changeTrust(state, npc.id, -6, "對他爆粗口");
-    npcSay(state, npc, pick(state, [
+    npcSay(state, npc, pickFresh(state, npc, [
       "你罵我？你他媽再說一次試試看！有話不能好好講嗎？",
       "靠，你衝著我來是怎樣？我招你惹你了？",
       "幹，你這話也太難聽了。我聽了很不爽，你最好給我一個解釋。",
     ]));
   } else if (trust >= 60) {
-    npcSay(state, npc, pick(state, [
+    npcSay(state, npc, pickFresh(state, npc, [
       "幹，誰惹你了？跟我講，我陪你一起罵，罵完咱們想辦法弄回去。",
       "靠北，火氣這麼大。來，先坐下，慢慢講給我聽。",
     ]));
   } else {
-    npcSay(state, npc, pick(state, [
+    npcSay(state, npc, pickFresh(state, npc, [
       "……你這火氣也太大了。罵完了嗎？罵完我們談正事。",
       "嘖，講話這麼衝。到底發生什麼事了？",
     ]));
@@ -1742,32 +1789,360 @@ function strongLanguageReaction(state, npc, text) {
   return true;
 }
 
-/* 玩家說話後，在場 NPC（或談判對象）依關鍵字回應 */
+/* ───────────────────────── 聰明對話引擎（1.5.2） ─────────────────────────
+   NPC 先讀懂玩家這句話的意圖（問句/出價/拒絕/情緒/閒聊/提到的人事物），
+   記住上下文（上一輪話題、彼此出過的價、答應過的事），依身份性格回話，
+   而且絕不連續重複同一句。訊息面板與說話模式共用同一套。 */
+function convoOf(state, npcId) {
+  if (!state.convo || typeof state.convo !== "object") state.convo = {};
+  if (!state.convo[npcId]) state.convo[npcId] = { recentLines: [], lastUserText: "", lastIntent: "", lastTopic: "", lastNpcQuestion: "", lastPlayerOffer: null, promises: [], turns: 0 };
+  return state.convo[npcId];
+}
+/* 從候選句裡挑一句最近沒說過的，保證不跳針 */
+function pickFresh(state, npc, arr) {
+  const list = (arr || []).filter(Boolean);
+  if (!list.length) return "";
+  const recent = npc ? convoOf(state, npc.id).recentLines : [];
+  const fresh = list.filter(x => !recent.includes(x));
+  return pick(state, fresh.length ? fresh : list);
+}
+/* 依身份/性格/關係決定說話口吻 */
+function voiceOf(npc) {
+  const t = (npc.id || "") + " " + (npc.role || "") + " " + (npc.personality || "") + " " + (npc.relationship || "");
+  if (/investor|banker|shen|投資人|行長|掌櫃|東家|精明|商人/.test(t)) return "shrewd";
+  if (/partner|死黨|合夥人|熱血|豪爽/.test(t)) return "bro";
+  if (/crush|lin|溫婉|溫柔|青梅|心上人|女朋友|妻子|老婆/.test(t)) return "gentle";
+  if (/secretary|秘書|助理|忠誠|忠直|幹練/.test(t)) return "formal";
+  if (/rival|陰險|狡猾|心機|競爭對手/.test(t)) return "sly";
+  if (/hou|grandma|uncle|威嚴|長輩|侯爺|老夫人|董事長|強勢|霸道/.test(t)) return "elder";
+  if (/landlord|innkeeper|熱心|房東|鄰居|阿姨|娘子/.test(t)) return "auntie";
+  if (/guard|escort|侍衛|護衛|鏢頭|劍客|俠/.test(t)) return "loyal";
+  if (/doctor|healer|大夫|醫|淡泊|高冷|冷淡/.test(t)) return "calm";
+  return "default";
+}
+/* 依口吻挑句：variants 是 {shrewd:[...], bro:[...], default:[...]} */
+function vpick(state, npc, variants) {
+  const v = voiceOf(npc);
+  return pickFresh(state, npc, variants[v] || variants.default || []);
+}
+function echoOf(text) {
+  const s = String(text || "").replace(/[。！？!?…~～\s]+$/g, "").trim();
+  const clause = s.split(/[，。！？!?；;]/).filter(Boolean)[0] || s;
+  return clause.length > 20 ? clause.slice(0, 20) + "…" : clause;
+}
+/* 玩家提到了什麼人事物：道具/文件/地點/其他人物 */
+function mentionOf(state, npc, text) {
+  const item = (state.inventory || []).find(i => i.name && text.includes(i.name.replace(/一疊|一罈|母親留下的/g, "")));
+  if (item) return { kind: "item", name: item.name, desc: item.desc || "" };
+  const doc = (state.documents || []).find(d => text.includes(d.title) || (d.title.length > 4 && text.includes(d.title.slice(0, 4))));
+  if (doc) return { kind: "doc", name: doc.title, doc };
+  const other = allNpcs(state).find(n => n.id !== npc.id && text.includes(n.name));
+  if (other) return { kind: "person", name: other.name, npc: other };
+  const loc = allLocations(state).find(l => text.includes(l.name.replace(/你的|／.*$/g, "")) || (l.keywords || []).some(k => k.length >= 2 && text.includes(k)));
+  if (loc) return { kind: "place", name: loc.name, desc: loc.desc || "" };
+  return null;
+}
+function intentOf(text) {
+  const t = text;
+  if (/你要先回答|先回答我|回答我|你還沒回答|還沒回答|別轉移話題|不要跳針|別跳針|一直重複|答非所問|不要重複|你有沒有在聽|有在聽嗎/.test(t)) return "demandAnswer";
+  if (/太少|太低了|加一點|加一些|多一點|不夠|誠意不夠/.test(t)) return "pushMore";
+  if (/太貴|便宜一點|便宜些|降一點|降價|打折|不划算|太高了|價錢太高/.test(t)) return "pushLess";
+  if (/再想想|考慮一下|考慮考慮|猶豫|不確定|讓我想|想一想/.test(t)) return "consider";
+  if (/沒興趣|不接受|拒絕|我不要|不要了|不行|不幹|免談/.test(t)) return "reject";
+  if (/見面|當面|出來吃|吃飯|喝咖啡|喝一杯|約個|碰面/.test(t)) return "meetup";
+  if (/哈哈|呵呵|笑死|開玩笑|逗你|鬧著玩|😂|🤣/.test(t)) return "joke";
+  if (/好累|累死了|疲倦|想睡|沒睡|熬夜|頭痛|不舒服|生病/.test(t)) return "tired";
+  if (/難過|傷心|哭|心情不好|低落|委屈|壓力好大|煩死了|好煩/.test(t)) return "sad";
+  if (/好忙|忙死了|加班|沒空|趕時間/.test(t)) return "busy";
+  if (/餓|吃什麼|午餐|晚餐|早餐|宵夜/.test(t)) return "food";
+  if (/^(好|好啊|可以|沒問題|行|嗯|嗯嗯|對|是啊|當然|答應你|就這麼定)[。！!~～\s]*$/.test(t)) return "yes";
+  if (/^(不要|不行|不|沒有|算了)[。！!~～\s]*$/.test(t)) return "no";
+  if (/我會|我答應|保證|說到做到|一定會/.test(t)) return "promise";
+  if (/[？?]|嗎|呢|為什麼|怎麼|什麼|哪裡|哪兒|何時|幾點|多少|誰|能不能|可以嗎|是不是|有沒有/.test(t)) return "question";
+  return "chat";
+}
+/* 針對文件條款的具體回答：占股/回報/期限/到帳/風險/為什麼 */
+function docAnswer(state, npc, doc, text) {
+  const era = eraOf(state);
+  const terms = (doc.terms || []).join("；");
+  const amt = fmt(doc.amount) + " " + era.currency;
+  if (/占股|股權|股份|比例/.test(text)) return vpick(state, npc, {
+    shrewd: [`占股我不跟你繞：${amt} 進去，比例依金額議定，錢多占得多，經營決策權還是你的——條款裡寫得明明白白。我要的是回報，不是你的公司。`,
+      `股權這塊你放心，我是財務投資，不搶經營權。${amt} 對應的比例我們可以寫進協議，你看多少合理？`],
+    default: [`占股比例依金額議定，條款是：${terms}。你若覺得比例不合適，我們可以逐條談。`],
+  });
+  if (/回報|賺|利潤|分紅|收益/.test(text)) return vpick(state, npc, {
+    shrewd: [`回報我算過了：${state.player.org}只要把計劃落地，這筆 ${amt} 三年內翻倍不是夢。我賭的是你這個人，不是這張紙。`,
+      `我投錢當然要回報，但我更看重你能不能把事做成。季度披露寫在條款裡，你做得好，我只會追加，不會抽腿。`],
+    default: [`回報要看後續經營，條款寫的是：${terms}。做得好，雙方都賺。`],
+  });
+  if (/多久|期限|到帳|什麼時候|幾天/.test(text)) return vpick(state, npc, {
+    shrewd: [`時間寫得很清楚：${terms}。簽了字，錢三日內到帳，我這邊從不拖款。`,
+      `不拖你：簽約後三日內到帳。你那邊要準備的，就是把財務按季度攤開給我看。`],
+    default: [`條款上寫：${terms}。時間上不會拖你。`],
+  });
+  if (/風險|保證|虧|賠|失敗/.test(text)) return vpick(state, npc, {
+    shrewd: [`風險我比你清楚——天使投資本來就是賭。${amt} 我敢出，是因為我看過你的計劃書，賭你贏面大。真虧了，我認，不會追著你討。`,
+      `沒有穩賺的買賣，我也不跟你畫餅。我的風險我自己扛，你要扛的是把事做成的責任。`],
+    default: [`風險雙方都清楚，條款是：${terms}。我既然開了口，就想過最壞的情況。`],
+  });
+  if (/為什麼|憑什麼|看上|找我/.test(text)) return vpick(state, npc, {
+    shrewd: [`為什麼找你？因為你的計劃書是我今年看過最有野心的一份，${state.player.org}缺的只是第一筆錢。${amt}，買一個未來，我覺得值。`,
+      `直說吧，我最近需要一個能證明眼光的項目，而你正好是那個機會。互利的事，何必繞彎。`],
+    sly: [`為什麼找你？呵，因為你現在最需要錢，而我剛好有。${amt}，條件都在紙上，你自己掂量。`],
+    default: [`因為我看好你，也看好${state.player.org}。條款是：${terms}。`],
+  });
+  // 一般「先回答我」：先認錯跳針、把條款攤開，再問他卡在哪
+  return vpick(state, npc, {
+    shrewd: [`好，我先回答你，不繞了。《${doc.title}》我開 ${amt}，條款就這幾條：${terms}。錢怎麼用、股怎麼占、權歸誰，都在紙上。你先告訴我，你卡住的是價格，還是哪一條條款？`,
+      `行，你問我答。這筆 ${amt} 不是隨便喊的：${terms}。我圖的是回報，你要的是資金和決策權，兩邊都不吃虧。你還想問哪一點？我逐條講給你聽。`,
+      `是我急了，光催你出價。你要的答案在這：《${doc.title}》${amt}，${terms}。看完你再決定，我等你。`],
+    sly: [`好，我回答。${amt}，條款：${terms}。白紙黑字，我可沒藏什麼。倒是你，遲遲不出價，是在等更好的買家？`],
+    formal: [`您說得對，我先說明清楚。《${doc.title}》金額 ${amt}，條款包括：${terms}。您有任何疑慮，我逐條向您報告。`],
+    elder: [`好，老夫先答你。${amt}，條款：${terms}。話說清楚了，你再表態不遲。`],
+    default: [`好，我先回答你。《${doc.title}》是 ${amt}，條款：${terms}。你卡住的是哪一點？說出來我們一起解決。`],
+  });
+}
+/* 談判中讓步一步（往玩家有利方向），回傳新金額或 null（已到底線改給甜頭） */
+function concessionStep(state, npc, doc) {
+  const neg = state.negotiation;
+  const era = eraOf(state);
+  const lastOffer = convoOf(state, npc.id).lastPlayerOffer;
+  if (doc.deal === "income") {
+    let target = Math.min(doc.limit, Math.round(doc.amount * 1.07 / 10) * 10);
+    if (lastOffer && lastOffer > doc.amount) target = Math.min(target, lastOffer);
+    if (target > doc.amount) { doc.amount = target; neg.concessions = (neg.concessions || 0) + 1; neg.lastNpcOffer = target; return target; }
+  } else {
+    let target = Math.max(doc.limit, Math.round(doc.amount * 0.93 / 10) * 10);
+    if (lastOffer && lastOffer < doc.amount) target = Math.max(target, lastOffer);
+    if (target < doc.amount) { doc.amount = target; neg.concessions = (neg.concessions || 0) + 1; neg.lastNpcOffer = target; return target; }
+  }
+  return null;
+}
+function sweetenerLine(state, npc, doc) {
+  return vpick(state, npc, {
+    shrewd: ["金額我真的到底了，但我可以加一條：款分兩期、先到一半讓你周轉，股權比例再讓你一點。這是我能給的最大誠意。",
+      "價錢動不了，我換個方式補你：到帳提前、披露改半年一次，經營權條款再寫死一點。你看這樣行不行？"],
+    sly: ["價錢嘛……我可以讓你在別的地方找補：付款方式、期限，都能談。別光盯著數字。"],
+    formal: ["金額方面已是極限，但我可協調付款節奏與附加條款，讓您周轉更寬裕。"],
+    default: ["金額我到底了，但其他條件我可以再讓一步：付款節奏、期限都好談，你看缺的是什麼？"],
+  });
+}
+/* 談判對話：讀意圖、換策略、絕不重複逼問同一句。回傳 true 表示已處理 */
+function negotiationReply(state, text, targetNpcId) {
+  const era = eraOf(state);
+  const neg = state.negotiation;
+  const doc = state.documents.find(d => d.id === neg.docId);
+  if (!doc || doc.status !== "pending") { state.negotiation = null; return false; }
+  const npc = npcDef(state, doc.npcId);
+  if (!npc) { state.negotiation = null; return false; }
+  const convo = convoOf(state, npc.id);
+  const intent = intentOf(text);
+  const amount = parseAmount(text);
+  neg.patience = neg.patience == null ? 4 : neg.patience;
+  convo.lastUserText = text; convo.lastIntent = intent; convo.turns++;
+  const amtStr = fmt(doc.amount) + " " + era.currency;
+
+  // 純退出（帶價格不滿的「算了太貴」走讓步，不直接結束）
+  if (/不談了|放棄|改天再談|先這樣吧/.test(text) || (/^算了[。！!\s]*$/.test(text.trim()))) {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`行，我不逼你。${amtStr} 這個條件我先替你留著，你想通了隨時找我，過了這村可不一定有這店。`,
+        "好，談判先停。文件還在你那，你冷靜想想條款，想談了敲我。"],
+      default: ["也好，買賣不成仁義在。你想通了，隨時來找我。", "先停一停也好。你回去想想，我等你消息。"],
+    }));
+    state.negotiation = null;
+    pushLog(state, "system", null, "🤝 談判暫時結束，文件仍在文件匣中。");
+    return true;
+  }
+  // 成交
+  if (/成交|就這樣|接受|同意|簽吧|就它了/.test(text) && (!amount || amount === doc.amount)) {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`爽快！${amtStr}，成交。簽字吧，錢三日內到帳。`, `好，${amtStr} 就這麼定。合作愉快，別讓我失望。`],
+      bro: [`成了！${amtStr}，簽！今晚必須慶祝一下！`],
+      default: [`好，${amtStr}，成交！簽字吧。`],
+    }));
+    pushLog(state, "system", null, `🤝 達成共識：${amtStr}。點文件按「簽署」即可成交。`);
+    state.negotiation = null;
+    return true;
+  }
+  // 粗口/辱罵：先反應情緒，談判不跳針
+  if (STRONG_LANGUAGE.test(text)) {
+    const directed = /(你|妳|去死|滾)/.test(text);
+    if (directed) {
+      changeTrust(state, npc.id, -6, "談判中爆粗口");
+      neg.patience--;
+      if (neg.patience <= 0) {
+        npcSay(state, npc, vpick(state, npc, {
+          shrewd: ["夠了。我是來談生意的，不是來挨罵的。這筆先擱著，你冷靜了再找我。"],
+          default: ["你這樣講話，這生意沒法談了。先冷靜冷靜吧。"],
+        }));
+        state.negotiation = null;
+        pushLog(state, "system", null, "🤝 對方拂袖而去，談判中斷。文件仍在，可重新約談。");
+        return true;
+      }
+      npcSay(state, npc, vpick(state, npc, {
+        shrewd: [`你罵我？價錢談不攏可以談，罵人解決不了問題。${amtStr} 擺在這，你到底是嫌價錢，還是嫌條款？講清楚。`,
+          "火氣這麼大，看來你對這條件很不滿。行，你說哪裡不滿，我聽著——但別再罵了。"],
+        sly: ["喲，急了？罵人可壓不了價。有本事，拿數字說話。"],
+        default: ["你這話太難聽了。我還坐在這，是因為我想談成。你冷靜點，我們把問題講清楚。"],
+      }));
+      return true;
+    }
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: ["罵完了？罵完談正事。錢的事，我們一條一條算。"],
+      bro: ["幹，誰惹你了？先罵完，罵完咱們把這單談下來。"],
+      default: ["火氣不小。來，先喝口水，慢慢說你卡在哪。"],
+    }));
+    return true;
+  }
+  // 要求先回答 / 問條款：真的回答，不逼問出價
+  if (intent === "demandAnswer" || /占股|股權|股份|比例|分紅|回報|收益|期限|到帳|風險|保證|條款|條件是什麼|為什麼|憑什麼/.test(text)) {
+    npcSay(state, npc, docAnswer(state, npc, doc, text));
+    changeTrust(state, npc.id, 1, "把話說清楚");
+    return true;
+  }
+  // 嫌太少/太貴：讓步或給甜頭，換策略
+  if (intent === "pushMore" || intent === "pushLess") {
+    const moved = concessionStep(state, npc, doc);
+    if (moved) {
+      npcSay(state, npc, vpick(state, npc, {
+        shrewd: [`你嫌${intent === "pushMore" ? "少" : "貴"}，我聽進去了。這樣，我退一步：${fmt(moved)} ${era.currency}。這不是隨便讓的，你也給我個痛快話。`,
+          `行，誠意我拿出來了——${fmt(moved)} ${era.currency}。再往下談，就得看你能給我什麼了。`],
+        sly: [`呵，胃口不小。好，我讓一步：${fmt(moved)} ${era.currency}。別得寸進尺啊。`],
+        formal: [`您的意思我明白了。我調整為 ${fmt(moved)} ${era.currency}，請您再考慮。`],
+        default: [`好，我讓一步：${fmt(moved)} ${era.currency}。這樣總該有誠意了吧？`],
+      }));
+      pushLog(state, "system", null, `🤝 對方讓步到 ${fmt(moved)} ${era.currency}。說「成交」接受，或繼續出價。`);
+    } else {
+      npcSay(state, npc, sweetenerLine(state, npc, doc));
+    }
+    return true;
+  }
+  // 拒絕：換策略（讓步/甜頭/問卡點），耐心耗盡才走人
+  if (intent === "reject") {
+    neg.patience--;
+    if (neg.patience <= 0) {
+      npcSay(state, npc, vpick(state, npc, {
+        shrewd: ["我讓了又讓，你還是搖頭。那這筆先算了，我的錢不愁沒地方去。你回心轉意，再來找我。"],
+        default: ["既然你鐵了心不要，我也不勉強。文件先留著，想通了再說。"],
+      }));
+      state.negotiation = null;
+      pushLog(state, "system", null, "🤝 對方暫時離席，談判結束。文件仍在，可重新約談。");
+      return true;
+    }
+    const moved = concessionStep(state, npc, doc);
+    if (moved) {
+      npcSay(state, npc, vpick(state, npc, {
+        shrewd: [`先別急著拒絕。我再退一步：${fmt(moved)} ${era.currency}。你要是還搖頭，就告訴我你心裡的數字是多少，別讓我猜。`,
+          `不行？那我換個數：${fmt(moved)} ${era.currency}。這回你總該點頭了吧？不點頭，就說你的底線。`],
+        default: [`別急著拒絕嘛，我讓到 ${fmt(moved)} ${era.currency}。你心裡到底想要多少？直說。`],
+      }));
+      pushLog(state, "system", null, `🤝 對方讓步到 ${fmt(moved)} ${era.currency}。`);
+    } else {
+      npcSay(state, npc, sweetenerLine(state, npc, doc) + " 你到底卡在哪一條？說出來，我才知道怎麼改。");
+    }
+    return true;
+  }
+  // 再想想：給總結+期限，不催同一句
+  if (intent === "consider") {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`可以，你想。但我先把話放這：現在是 ${amtStr}，條款你都看過了。我給你到明天，過了明天，我可能就投別人了。你猶豫的點是什麼？說出來我幫你拆。`,
+        `想清楚是好事。${amtStr} 這個條件我先留著。你要是卡在某一條，現在就問，別自己悶著想。`],
+      gentle: ["好，你慢慢想，我不催你。想通了，或者有什麼想問的，隨時跟我說。"],
+      default: [`好，你考慮。現在的條件是 ${amtStr}，我等你回覆。有疑問隨時問我。`],
+    }));
+    return true;
+  }
+  // 約見面
+  if (intent === "meetup") {
+    const place = era.id === "ancient" || era.id === "wuxia" ? "酒樓" : "公司樓下咖啡館";
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`當面談好，我喜歡。${place}，你定時間。${amtStr} 的條款我帶著去，我們一條一條過。`,
+        `行，見面談。${place}見，你把計劃書也帶上，我要看最新的數字。`],
+      bro: [`好啊！${place}見，我請客。邊吃邊把這單定下來！`],
+      gentle: [`好呀，${place}見。我等你，不用急，路上小心。`],
+      default: [`好，${place}當面談。你定時間，我準時到。`],
+    }));
+    changeTrust(state, npc.id, 2, "約見面談");
+    return true;
+  }
+  // 開玩笑
+  if (intent === "joke") {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: ["哈哈，你這人，談判桌上還能開玩笑。行，氣氛鬆了，咱們說正經的——你心裡的數字，透個底？",
+        "笑歸笑，錢的事我可認真。你逗我開心了，我也大方點：條件還能再談，你先開口。"],
+      bro: ["哈哈哈你少來！笑完趕緊把正事定下來，兄弟我等著慶功呢！"],
+      gentle: ["噗，你還是這麼愛逗人。好啦，笑完我們認真說，你到底怎麼想的？"],
+      default: ["哈哈，被你逗笑了。好，笑完談正事——你有什麼想法？"],
+    }));
+    changeTrust(state, npc.id, 2, "逗對方開心");
+    return true;
+  }
+  // 出價（金額要像出價：夠大或帶出價語境）
+  const offerLike = amount && (amount >= doc.amount * 0.05 || /出|價|萬|元|塊|兩|銀/.test(text));
+  if (offerLike && intent !== "question") { negotiateOffer(state, amount); return true; }
+  // 其他問句：結合文件回答
+  if (intent === "question") {
+    npcSay(state, npc, docAnswer(state, npc, doc, text));
+    return true;
+  }
+  // 感謝/道歉/招呼等：先回應情緒，再換方式推進
+  if (/謝謝|感謝|多謝/.test(text)) {
+    changeTrust(state, npc.id, 3, "道謝");
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: ["謝我還早，簽了字再謝。條件你都清楚了，就差你一句話。"],
+      gentle: ["不用謝我，能幫上你我很開心。接下來你打算怎麼做？"],
+      default: ["不客氣。咱們把正事定下來，就是最好的謝禮。"],
+    }));
+    return true;
+  }
+  if (/對不起|抱歉/.test(text)) {
+    changeTrust(state, npc.id, 4, "道歉");
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: ["行，道歉我收下了。生意歸生意，我們繼續——你的想法是什麼？"],
+      default: ["沒事，我沒往心裡去。我們繼續談，你說說你的想法。"],
+    }));
+    return true;
+  }
+  // 沒給數字也沒明確意圖：輪換策略，絕不重複同一句逼問
+  neg.promptCount = (neg.promptCount || 0) + 1;
+  const mid = Math.round(doc.amount * (doc.deal === "income" ? 1.12 : 0.88) / 10) * 10;
+  const strategies = [
+    () => vpick(state, npc, {
+      shrewd: [`我給你兩個選擇：照 ${amtStr} 簽，我立刻安排到帳；或者你開個數，我們在中間找平衡。你選哪個？`,
+        `這樣吧，你不用馬上定。你先告訴我你的預算範圍，我看能不能往那邊靠。`],
+      default: [`給你兩個選擇：${amtStr} 直接簽，或是你開個價我們慢慢談。你想怎麼走？`],
+    }),
+    () => vpick(state, npc, {
+      shrewd: [`你不開口，我先讓一步給你看誠意：談到 ${fmt(mid)} ${era.currency} 附近，我不是不能接受。就看你接不接。`,
+        `我把底牌亮一半：${fmt(mid)} ${era.currency} 上下，這事就能成。你點頭，我們就簽。`],
+      default: [`我先透個底，${fmt(mid)} ${era.currency} 附近我能接受。你覺得呢？`],
+    }),
+    () => sweetenerLine(state, npc, doc),
+    () => vpick(state, npc, {
+      shrewd: ["訊息裡談不清楚，我們當面談。公司樓下咖啡館，你定時間，我把條款帶去一條一條跟你過。",
+        "你是不是卡在某一條條款？直接說哪一條，我現在就給你改的方案。"],
+      default: ["要不我們見面談？當面把條款過一遍，你也安心些。"],
+    }),
+    () => vpick(state, npc, {
+      shrewd: [`我等你一句話：${amtStr}，簽，還是不簽？不簽就告訴我差在哪，我來想辦法。`,
+        "你沉默，我就當你在算帳。算好了告訴我數字，我這邊隨時能簽。"],
+      default: ["你慢慢想，我等你。但想好了記得回我一句，別讓我乾等。"],
+    }),
+  ];
+  npcSay(state, npc, strategies[(neg.promptCount - 1) % strategies.length]());
+  return true;
+}
+
+/* 玩家說話後，NPC 讀懂意圖、記住上下文、依性格回應（訊息與說話模式共用） */
 function respondToSpeech(state, text, targetNpcId) {
 const era = eraOf(state);
 const amount = parseAmount(text);
 
-// 談判中：出價 / 成交 / 放棄
+// 談判中：整套聰明談判對話（傳訊息給其他人時不被談判綁架）
 if (state.negotiation) {
-const doc = state.documents.find(d => d.id === state.negotiation.docId);
-if (/成交|就這樣|接受|同意|簽/.test(text) &&!amount) {
-const npc = npcDef(state, doc.npcId);
-npcSay(state, npc, `好，${fmt(doc.amount)} ${era.currency}，成交！簽字吧。`);
-pushLog(state, "system", null, `🤝 達成共識：${fmt(doc.amount)} ${era.currency}。點文件按「簽署」即可成交。`);
-state.negotiation = null;
-return;
-}
-if (/算了|不談了|放棄|改天/.test(text)) {
-const npc = npcDef(state, doc.npcId);
-npcSay(state, npc, "也好，買賣不成仁義在。你想通了，隨時來找我。");
-state.negotiation = null;
-pushLog(state, "system", null, "🤝 談判暫時結束，文件仍在文件匣中。");
-return;
-}
-if (amount) { negotiateOffer(state, amount); return;}
-const npc = npcDef(state, doc.npcId);
-npcSay(state, npc, `價錢的事，你給個數。現在是 ${fmt(doc.amount)} ${era.currency}，你出多少？`);
-return;
+  const negDoc = state.documents.find(d => d.id === state.negotiation.docId);
+  if (!targetNpcId || (negDoc && targetNpcId === negDoc.npcId)) { negotiationReply(state, text, targetNpcId); return; }
 }
 
 const here = targetNpcId ? [npcDef(state, targetNpcId)].filter(Boolean) : presentNpcs(state);
@@ -1775,13 +2150,31 @@ if (!here.length) {
 pushLog(state, "narrator", null, "四下無人，你的話散在風裡。或許該去人多的地方走走。");
 return;
 }
-// 提到名字就由那位回應，否則在場第一位
 const npc = here.find(n => { const short = n.name.replace(/姑娘|掌櫃|總|經理|大夫|侍衛|秘書|行長|夫人|劍客|娘子|師兄|醫仙|鏢頭/g, ""); return text.includes(n.name) || (short.length >= 1 && text.includes(short)); }) || here[0];
 const trust = state.npcs[npc.id].trust;
 const warm = trust >= 60, cold = trust < 35;
+const convo = convoOf(state, npc.id);
+const intent = intentOf(text);
+const mention = mentionOf(state, npc, text);
+const prevQuestion = convo.lastNpcQuestion;
+const prevTopic = convo.lastTopic;
+convo.lastUserText = text; convo.lastIntent = intent; convo.turns++;
+if (mention) convo.lastTopic = mention.name;
+if (intent === "promise") convo.promises.push(echoOf(text));
+
+// 有待談文件且話題沾邊（價格/條款/先回答我/投資…）：自動進入談判對話，不裝傻
+const dealDoc = pendingDocs(state).find(d => d.npcId === npc.id && d.deal !== "none");
+if (dealDoc && (intent === "demandAnswer" || intent === "pushMore" || intent === "pushLess" ||
+    /價|錢|投資|合約|合同|簽約|條款|占股|股權|成交|出多少|預算/.test(text) ||
+    (amount && /出|給|要|萬|元|塊/.test(text)))) {
+  state.negotiation = { docId: dealDoc.id, rounds: 0, patience: 4, promptCount: 0, concessions: 0 };
+  negotiationReply(state, text, targetNpcId);
+  return;
+}
+
 if (strongLanguageReaction(state, npc, text)) return;
 
-// 人設問答：NPC 依目前（可編輯的）人設回答
+// 人設問答
 if (/我們是什麼關係|你和我|你跟我|什麼關係|你是誰|介紹一下你自己|你的性格|你是什麼樣的人/.test(text)) {
 changeTrust(state, npc.id, 1, "聊起彼此");
 npcSay(state, npc, relationshipLine(state, npc) + (npc.appearance ? `我這副模樣——${npc.appearance}。` : "") + (npc.goals ? `我心裡想的是：${npc.goals}。` : ""));
@@ -1796,86 +2189,343 @@ if (/這個世界|這本書|世界背景|這裡是什麼地方|時代背景/.tes
 npcSay(state, npc, `這裡是「${state.world.name}」。${state.world.background || era.desc}`);
 return;
 }
-
-// 出價但不在談判：若有待處理合約且對方是文件來源，自動進入談判
-if (amount && /出|價|錢|買|賣|成交|多少/.test(text)) {
-const doc = pendingDocs(state).find(d => d.npcId === npc.id && d.deal!== "none");
-if (doc) {
-state.negotiation = { docId: doc.id, rounds: 0};
-pushLog(state, "narrator", null, `你直接向${npc.name}談起《${doc.title}》的價錢。`);
+// 出價但不在談判：有待處理合約就自動談判（上面已處理大半，這裡兜底）
+if (amount && /出|價|錢|買|賣|成交|多少/.test(text) && dealDoc) {
+state.negotiation = { docId: dealDoc.id, rounds: 0, patience: 4, promptCount: 0, concessions: 0 };
 negotiateOffer(state, amount);
 return;
 }
+
+// 要求先回答：認真回答，不轉移話題
+if (intent === "demandAnswer") {
+  changeTrust(state, npc.id, 1, "把話說清楚");
+  npcSay(state, npc, vpick(state, npc, {
+    shrewd: [`好，我先回答，不繞。${prevQuestion ? "你剛才問的，我的答案是：這事我站你這邊，但利害要算清楚。" : "我的立場很簡單：互利的事我做，吃虧的事我不做。"} 你還想問哪一點？逐條來。`,
+      "行，你問我答，絕不跳針。你把問題一個一個丟過來，我一個一個接。"],
+    bro: ["好好好，我先回答！兄弟你問什麼我答什麼，絕不裝傻。你說，你想知道哪個？"],
+    gentle: ["好，我先回答你，不躲。你慢慢問，我一句一句跟你說清楚。"],
+    formal: ["您說得對，我先答覆。我的立場是全力配合，細節您儘管問，我逐項報告。"],
+    sly: ["呵，急了？好，我回答：這事對我有利我才做，對你呢，就看你怎麼想了。還想問什麼？"],
+    default: ["好，我先回答你，不轉移話題。你想問的是哪一點？說清楚，我認真答。"],
+  }));
+  return;
+}
+// 短答覆接上一輪問題
+if (intent === "yes") {
+  changeTrust(state, npc.id, 2, "爽快答應");
+  npcSay(state, npc, prevTopic
+    ? vpick(state, npc, {
+        bro: [`好！就這麼定，${prevTopic}的事包在我身上。你放心衝，我在後面挺你。`],
+        gentle: [`嗯，那就這麼說定了。${prevTopic}的事，我會記在心裡的。`],
+        shrewd: [`好，${prevTopic}就這麼定。說到做到，別讓我失望。`],
+        default: [`好，就這麼定。${prevTopic}的事，我們一起把它做好。`],
+      })
+    : vpick(state, npc, {
+        bro: ["好！夠爽快。接下來你說怎麼幹，我跟著你幹。"],
+        gentle: ["嗯，聽你的。你決定了，我就陪你。"],
+        default: ["好，就這麼辦。接下來你打算怎麼做？"],
+      }));
+  return;
+}
+if (intent === "no" || intent === "reject") {
+  npcSay(state, npc, vpick(state, npc, {
+    bro: ["不要？行，兄弟不勉強你。但你得告訴我你想要什麼，我才幫得上忙啊。"],
+    gentle: ["好，我不勉強你。你不喜歡，我們就換個方式，好嗎？"],
+    shrewd: ["拒絕得乾脆。行，那你告訴我你的條件，我看看能不能談。"],
+    sly: ["呵，拒絕得這麼快。小心，過了這村沒這店。"],
+    default: ["好，我尊重你的決定。那你心裡想要的是什麼？說來聽聽。"],
+  }));
+  return;
+}
+if (intent === "promise") {
+  changeTrust(state, npc.id, 3, "許下承諾");
+  npcSay(state, npc, vpick(state, npc, {
+    bro: [`你說「${echoOf(text)}」，我記下了！兄弟說到做到，我信你。`],
+    gentle: [`你答應我的，我都記在心裡了。不要讓我等太久，好嗎？`],
+    shrewd: [`好，這句話我記下了。${state.player.name}的承諾，我等著看你兌現。`],
+    default: [`好，你說的我記下了。我相信你會做到。`],
+  }));
+  return;
+}
+if (intent === "meetup") {
+  changeTrust(state, npc.id, 3, "約見面");
+  const place = mention && mention.kind === "place" ? mention.name : (era.id === "ancient" || era.id === "wuxia" ? "酒樓" : "街角咖啡館");
+  npcSay(state, npc, vpick(state, npc, {
+    bro: [`好啊！${place}見，我請客。你到了打給我，別遲到啊兄弟！`],
+    gentle: [`好呀，${place}見。我會早點到，你路上小心，不用趕。`],
+    shrewd: [`行，${place}。把你要談的資料帶齊，我們一次談完。`],
+    formal: [`好的，${place}見。我會提前安排，您定時間即可。`],
+    sly: [`約我見面？呵，好啊，${place}。我倒要看看你葫蘆裡賣什麼藥。`],
+    auntie: [`好啊好啊，${place}見！阿姨給你帶好吃的，你可別放我鴿子。`],
+    default: [`好，${place}見。你定時間，我準時到。`],
+  }));
+  return;
+}
+if (intent === "joke") {
+  changeTrust(state, npc.id, 3, "逗對方開心");
+  npcSay(state, npc, vpick(state, npc, {
+    bro: ["哈哈哈你這傢伙，還是這麼皮！笑死我了。說正經的，你找我到底啥事？",
+      "靠，你逗我呢？哈哈，行，今天心情被你逗好了。"],
+    gentle: ["噗……你呀，總是能把我逗笑。跟你說話，我整個人都放鬆了。",
+      "哈哈，你還是老樣子。好啦，笑完說正事，你最近怎麼樣？"],
+    shrewd: ["哈哈，難得看你這麼放鬆。笑完談正事——你那盤棋，下一步怎麼走？"],
+    sly: ["呵，你這笑話……還真有點意思。說吧，逗我開心，是想談什麼？"],
+    elder: ["哼，油嘴滑舌。不過……老夫今日心情不錯，陪你笑一笑也無妨。"],
+    default: ["哈哈，被你逗笑了。跟你聊天就是輕鬆。"],
+  }));
+  return;
+}
+if (intent === "tired" || intent === "sad" || intent === "busy") {
+  changeTrust(state, npc.id, 2, "坦露心聲");
+  const kind = intent === "tired" ? "累" : intent === "sad" ? "心情不好" : "忙";
+  npcSay(state, npc, vpick(state, npc, {
+    bro: [`你${kind}就直說，兄弟在這呢。事情我先幫你扛著，你喘口氣。誰欺負你了？跟我講。`,
+      `聽你這口氣是真${kind}了。來，先坐下，慢慢講，天塌下來有我頂著。`],
+    gentle: [`你${kind}了……我聽得出來。別一個人撐著，好嗎？我在這陪你，你想說就說，不想說我陪你安靜待著。`,
+      `辛苦了。${state.player.name}，你不用在我面前逞強。先休息一下，我給你倒杯熱的。`],
+    auntie: [`哎喲，你這孩子，又${kind}成這樣！身體要顧啊，吃飯了沒？阿姨給你弄點吃的。`],
+    formal: [`您${kind}了，先休息。手邊的事我先接手，您不用擔心。`],
+    shrewd: [`${kind}？那就更要把事情排個優先級。說說你卡在哪，我幫你拆——拆完你就能喘氣了。`],
+    default: [`聽起來你真的${kind}了。別硬撐，跟我說說發生什麼事，我陪你想辦法。`],
+  }));
+  return;
+}
+if (intent === "food") {
+  npcSay(state, npc, vpick(state, npc, {
+    bro: ["餓了？走，我請你吃頓好的！邊吃邊聊，你最近那攤子怎麼樣了？"],
+    gentle: ["你餓了呀？我陪你去吃點東西吧，別餓壞了。你想吃什麼？"],
+    auntie: ["餓了就對了，年輕人要吃飽！阿姨帶你去吃好吃的，走走走。"],
+    default: ["說到吃，我也餓了。走，找個地方坐下邊吃邊聊。"],
+  }));
+  return;
+}
+if (intent === "consider") {
+  npcSay(state, npc, vpick(state, npc, {
+    gentle: ["好，你慢慢想，我不催你。想好了，或者想找人商量，我都在。"],
+    bro: ["想清楚再決定，兄弟支持你。想好了吱一聲，我立刻跟上。"],
+    shrewd: ["考慮是應該的。但別考慮太久，機會不等人。你卡住的點，說出來我幫你算。"],
+    default: ["好，你考慮。有什麼拿不準的，隨時問我。"],
+  }));
+  return;
+}
+if (intent === "pushMore" || intent === "pushLess") {
+  npcSay(state, npc, dealDoc
+    ? docAnswer(state, npc, dealDoc, text)
+    : vpick(state, npc, {
+        shrewd: ["價錢的事好談，但你要先讓我看到誠意。你心裡的數字是多少？直說。"],
+        default: ["錢的事我們慢慢談。你先說說你的想法，我聽聽看。"],
+      }));
+  return;
 }
 
+// 經典情緒/關係分支（依性格換句、不重複）
 if (/謝謝|感謝|多謝|辛苦了/.test(text)) {
 changeTrust(state, npc.id, 4, "道謝");
-npcSay(state, npc, warm? "跟我還客氣什麼。你的事，就是我的事。": "舉手之勞，不必掛心。");
+npcSay(state, npc, vpick(state, npc, {
+  bro: ["跟我還客氣什麼！你的事就是我的事，下次換你請我吃飯就行。"],
+  gentle: ["不用謝，能幫上你，我比什麼都開心。"],
+  shrewd: ["謝我還早，把事情做成，就是最好的謝禮。"],
+  default: [warm ? "跟我還客氣什麼。你的事，就是我的事。" : "舉手之勞，不必掛心。"],
+}));
 } else if (/對不起|抱歉|是我錯|原諒/.test(text)) {
 changeTrust(state, npc.id, 6, "誠懇道歉");
-npcSay(state, npc, "……你能這麼說，我心裡好受多了。過去的事，就讓它過去吧。");
-} else if (/喜歡你|愛你|心悅|嫁給我|娶我|在一起/.test(text)) {
-if (warm) { changeTrust(state, npc.id, 8, "真心話"); npcSay(state, npc, "你……突然說這個，我一點準備都沒有。可是，我很開心。真的。");}
+npcSay(state, npc, vpick(state, npc, {
+  gentle: ["……你能這麼說，我心裡好受多了。過去的事，就讓它過去吧，我不怪你了。"],
+  bro: ["行了行了，兄弟之間不說這個。翻篇了，咱們往前看！"],
+  shrewd: ["道歉我收下了。往後用行動證明，比什麼都強。"],
+  default: ["……你能這麼說，我心裡好受多了。過去的事，就讓它過去吧。"],
+}));
+} else if (/喜歡你|愛你|想你|心悅|嫁給我|娶我|在一起/.test(text)) {
+if (warm) { changeTrust(state, npc.id, 8, "真心話"); npcSay(state, npc, vpick(state, npc, {
+  gentle: ["你……突然說這個，我一點準備都沒有。可是，我很開心。真的，心跳得好快。"],
+  bro: ["靠，你突然來這套？……行，兄弟我懂你的心意。"],
+  default: ["你……突然說這個，我一點準備都沒有。可是，我很開心。真的。"],
+}));}
 else if (cold) { changeTrust(state, npc.id, -3, "唐突"); npcSay(state, npc, "你我還沒熟到那個地步吧。請自重。");}
 else { changeTrust(state, npc.id, 3, "心意"); npcSay(state, npc, "這話……我先記在心裡。給我一點時間，好嗎？");}
 } else if (/威脅|小心點|走著瞧|不會放過|弄死|殺了你|報復/.test(text)) {
 changeTrust(state, npc.id, -10, "出言威脅");
-npcSay(state, npc, cold? "哼，我倒要看看你有什麼本事。": "你這話是什麼意思？我勸你冷靜一點。");
+npcSay(state, npc, vpick(state, npc, {
+  sly: ["呵，威脅我？我倒要看看你有什麼本事。放馬過來。"],
+  elder: ["放肆！在老夫面前說這種話，你可想清楚了？"],
+  default: [cold ? "哼，我倒要看看你有什麼本事。" : "你這話是什麼意思？我勸你冷靜一點。"],
+}));
 state.player.reputation = clamp(state.player.reputation - 2, 0, 100);
 } else if (/合作|聯手|一起|合夥|結盟/.test(text)) {
-if (warm) { changeTrust(state, npc.id, 5, "提出合作"); npcSay(state, npc, "我正有此意。跟你合作，我放心。具體怎麼分工，你說了算。");}
+if (warm) { changeTrust(state, npc.id, 5, "提出合作"); npcSay(state, npc, vpick(state, npc, {
+  bro: ["我正有此意！跟你合作，我一百個放心。具體怎麼分工，你說了算，我衝鋒。"],
+  shrewd: ["合作可以。條件攤開談，利潤怎麼分、風險誰扛，寫清楚我們就幹。"],
+  default: ["我正有此意。跟你合作，我放心。具體怎麼分工，你說了算。"],
+}));}
 else { npcSay(state, npc, `合作可以談。咱們是${npc.relationship || "相識之人"}，但我要先看到你的誠意和實力。拿出點成績來。`);}
 } else if (/秘密|真相|到底怎麼回事|告訴我|打聽|消息|行情|最近/.test(text)) {
 if (warm || state.flags["secret_" + npc.id]) {
 npcSay(state, npc, "既然你問了，我就直說。" + npc.secret);
 state.flags["secret_" + npc.id] = true;
 } else {
-npcSay(state, npc, "這事……我不方便說。等咱們再熟些吧。");
+npcSay(state, npc, vpick(state, npc, {
+  sly: ["呵，想打聽消息？天下沒有免費的情報。你拿什麼來換？"],
+  default: ["這事……我不方便說。等咱們再熟些吧。"],
+}));
 }
 } else if (/生意|合約|合同|簽約|交易|買賣|投資|併購|貸款/.test(text)) {
 const doc = pendingDocs(state).find(d => d.npcId === npc.id);
 if (doc) {
-npcSay(state, npc, `正好，《${doc.title}》還等著你定奪。${doc.deal!== "none"? "價錢是 " + fmt(doc.amount) + " " + era.currency + "，你可以出價談判，也可以直接簽。": "你看完之後，簽或不簽，給我個準話。"}`);
+npcSay(state, npc, `正好，《${doc.title}》還等著你定奪。${doc.deal !== "none" ? "價錢是 " + fmt(doc.amount) + " " + era.currency + "，你可以出價談判，也可以直接簽。" : "你看完之後，簽或不簽，給我個準話。"}`);
 } else {
-npcSay(state, npc, pick(state, [
-"生意的事，我最喜歡跟爽快人談。你有什麼想法，說來聽聽。",
-"最近行情不錯，正是出手的好時機。你手頭有什麼計劃？",
-"談生意可以，但親兄弟明算帳，條款得寫清楚。",
-]));
+npcSay(state, npc, vpick(state, npc, {
+  shrewd: ["生意的事，我最喜歡跟爽快人談。你有什麼想法，說來聽聽，數字要具體。",
+    "最近行情不錯，正是出手的好時機。你手頭有什麼計劃？講給我聽聽。"],
+  bro: ["談生意？好啊！咱們兄弟聯手，還怕賺不到錢？你說計劃，我跟。"],
+  default: ["談生意可以，但親兄弟明算帳，條款得寫清楚。"],
+}));
 }
 } else if (/幫我|求你|拜託|需要你/.test(text)) {
-if (warm) { changeTrust(state, npc.id, 2, "坦誠求助"); npcSay(state, npc, "你開口了，我自然幫。說吧，要我做什麼？");}
-else npcSay(state, npc, "幫忙可以，但我能得到什麼好處？天下沒有白吃的午餐。");
+if (warm) { changeTrust(state, npc.id, 2, "坦誠求助"); npcSay(state, npc, vpick(state, npc, {
+  bro: ["你開口了，我自然幫！說吧，要我做什麼，上刀山下火海都行。"],
+  gentle: ["你需要我，我當然在。說吧，我能為你做什麼？"],
+  default: ["你開口了，我自然幫。說吧，要我做什麼？"],
+}));}
+else npcSay(state, npc, vpick(state, npc, {
+  shrewd: ["幫忙可以，但我能得到什麼好處？天下沒有白吃的午餐，你先開條件。"],
+  sly: ["求我？呵，那得看你拿什麼來換了。"],
+  default: ["幫忙可以，但我能得到什麼好處？天下沒有白吃的午餐。"],
+}));
 } else if (/你好|早安|午安|晚安|好久不見|在嗎/.test(text)) {
 changeTrust(state, npc.id, 2, "打招呼");
 const tone = npcTone(state, npc);
-npcSay(state, npc, (tone ? tone + " " : "") + pick(state, npc.greet));
+npcSay(state, npc, (tone ? tone + " " : "") + pickFresh(state, npc, npc.greet));
 } else if (/再見|告辭|先走了|回頭見/.test(text)) {
-npcSay(state, npc, warm? "路上小心。記得常來，我等你。": "慢走，不送。");
+npcSay(state, npc, vpick(state, npc, {
+  gentle: ["路上小心。記得常來找我，我等你。"],
+  bro: ["走啦？行，有事隨時敲我，兄弟隨叫隨到！"],
+  default: [warm ? "路上小心。記得常來，我等你。" : "慢走，不送。"],
+}));
 } else if (/厲害|佩服|了不起|真好看|漂亮|帥|聰明/.test(text)) {
 changeTrust(state, npc.id, 4, "稱讚");
-npcSay(state, npc, warm? "你嘴真甜。……謝謝，我很開心。": "過獎了。你也不差。");
-} else if (/笨|蠢|廢物|沒用|滾/.test(text)) {
+npcSay(state, npc, vpick(state, npc, {
+  gentle: ["你嘴真甜……謝謝，我很開心。你也越來越有魅力了，知道嗎？"],
+  bro: ["哈哈，還是你懂我！你也不差，咱們兄弟互相成就。"],
+  shrewd: ["過獎。誇我不如拿出成績——你那邊進展如何？"],
+  default: [warm ? "你嘴真甜。……謝謝，我很開心。" : "過獎了。你也不差。"],
+}));
+} else if (/笨|蠢|沒用|滾/.test(text)) {
 changeTrust(state, npc.id, -8, "出言不遜");
-npcSay(state, npc, "你說什麼？！……好，很好。這筆帳，我記下了。");
-} else if (/[？?]|嗎|呢|為什麼|怎麼|什麼/.test(text)) {
-npcSay(state, npc, pick(state, [
-"這事說來話長。簡單講，就是各方都在等一個時機——而你，可能就是那個變數。",
-"你問到點子上了。我的看法是：先穩住陣腳，再圖進取。",
-warm? "我跟你說實話吧，這裡頭的水，深得很。你千萬小心。": "這個嘛……我也說不準。你自己多留個心眼。",
-"嗯……讓我想想。依我看，關鍵在於你下一步怎麼走。",
-]));
-changeTrust(state, npc.id, 1, "交談");
+npcSay(state, npc, vpick(state, npc, {
+  bro: ["靠，你說我笨？兄弟我這是替你著急好嗎！有話好好說。"],
+  sly: ["呵，罵我？這筆帳，我記下了。走著瞧。"],
+  default: ["你說什麼？！……好，很好。這筆帳，我記下了。"],
+}));
+} else if (mention) {
+  // 提到具體的人事物：引用它回話
+  changeTrust(state, npc.id, 1, "聊起" + mention.name);
+  if (mention.kind === "item") {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`${mention.name}？那可是好東西。${mention.desc} 你打算怎麼用它？用對地方，價值翻倍。`],
+      bro: [`${mention.name}啊！那玩意兒厲害。你想怎麼用？跟我說，我幫你參謀。`],
+      gentle: [`你說${mention.name}……我記得它對你很重要。你想拿它做什麼？慢慢跟我說。`],
+      default: [`${mention.name}，我知道。${mention.desc} 你提它，是有什麼打算？`],
+    }));
+  } else if (mention.kind === "person") {
+    npcSay(state, npc, vpick(state, npc, {
+      sly: [`${mention.name}？呵，你打聽他做什麼？那個人，可不簡單。`],
+      gentle: [`${mention.name}呀……你怎麼突然提起他？發生什麼事了嗎？跟我說說。`],
+      bro: [`${mention.name}？那傢伙最近可活躍了。你找他有事？要我幫你約嗎？`],
+      default: [`${mention.name}是${mention.npc.role}。你提他，是有什麼事要我幫忙傳話嗎？`],
+    }));
+  } else if (mention.kind === "place") {
+    npcSay(state, npc, vpick(state, npc, {
+      gentle: [`${mention.name}……我喜歡那裡。你想去嗎？我陪你一起去，好不好？`],
+      bro: [`${mention.name}！好地方。走啊，咱們一起去，順便聊聊正事。`],
+      default: [`${mention.name}啊，${mention.desc} 你想去那裡做什麼？`],
+    }));
+  } else {
+    npcSay(state, npc, `《${mention.name}》我記得。${mention.doc && mention.doc.deal !== "none" ? "金額是 " + fmt(mention.doc.amount) + " " + era.currency + "，你想談價還是直接簽？" : "你看完有什麼想法？跟我說說。"}`);
+  }
+} else if (intent === "question") {
+  // 問句：依問題類型真的回答
+  changeTrust(state, npc.id, 1, "交談");
+  if (/在幹嘛|忙什麼|做什麼|幹嘛/.test(text)) {
+    const act = { shrewd: "在看財報，順便等你這句話", bro: "在公司盯著呢，就等你來拿主意", gentle: "在想你最近怎麼樣，正好你就傳訊息來了", formal: "在整理您交辦的文件，隨時待命", sly: "在盤算下一步棋，怎麼，你想參一腳？", auntie: "在忙家裡的事，想著你吃飯了沒", elder: "在書房看書，難得清靜", loyal: "在巡視四周，確保一切安全", calm: "在調配藥材，靜心養性" }[voiceOf(npc)] || "在處理手邊的事";
+    npcSay(state, npc, vpick(state, npc, {
+      gentle: [`我在${act}。你呢？今天過得好嗎？`],
+      bro: [`我${act}。你呢兄弟，今天順不順？`],
+      default: [`我${act}。你找我，是有什麼事？`],
+    }));
+  } else if (/吃了嗎|吃飯了沒/.test(text)) {
+    npcSay(state, npc, vpick(state, npc, {
+      gentle: ["吃過了，你呢？別忙到忘記吃飯，我會擔心的。"],
+      bro: ["吃了！你呢？沒吃的話走，我請你。"],
+      auntie: ["阿姨吃過了，倒是你，吃了沒？年輕人三餐要正常！"],
+      default: ["吃過了。你呢？別餓著自己。"],
+    }));
+  } else if (/在哪|去哪|位置/.test(text)) {
+    const loc = locationDef(state, npc.location);
+    npcSay(state, npc, vpick(state, npc, {
+      gentle: [`我在${loc.name}。你想來找我嗎？我等你。`],
+      bro: [`我在${loc.name}，你過來啊，咱們當面聊！`],
+      default: [`我在${loc.name}。你找我有事？`],
+    }));
+  } else if (/什麼時候|幾點|何時/.test(text)) {
+    npcSay(state, npc, vpick(state, npc, {
+      gentle: ["你說什麼時候就什麼時候，我都配合你。不要讓我等太久就好。"],
+      shrewd: ["時間你定，但別拖。定好了告訴我，我把行程空出來。"],
+      default: ["你定時間，我準時到。定好了跟我說一聲。"],
+    }));
+  } else if (/為什麼|怎麼會/.test(text)) {
+    npcSay(state, npc, warm || state.flags["secret_" + npc.id]
+      ? "我跟你說實話吧——" + npc.secret + " 這就是原因，你別往外說。"
+      : vpick(state, npc, {
+          sly: ["為什麼？呵，有些事，知道得太多可不好。你真想知道，就拿誠意來換。"],
+          default: ["這事說來話長。簡單講，各方都在等一個時機——而你，可能就是那個變數。"],
+        }));
+    if (warm) state.flags["secret_" + npc.id] = true;
+  } else if (/怎麼看|覺得|意見|想法/.test(text)) {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`我的看法很直接：${state.player.goals ? "你想著「" + state.player.goals + "」，這一步就不能走偏。" : "先算利害，再談感情。"} 你呢，你怎麼想？`],
+      gentle: ["我覺得……只要是你認真想做的事，我都支持。你心裡其實已經有答案了，對不對？"],
+      bro: ["我的意見？幹就完了！兄弟我挺你到底，失敗了咱們再爬起來。"],
+      default: ["我的看法是：先穩住陣腳，再圖進取。你呢，你怎麼想？"],
+    }));
+  } else if (/能不能|可以嗎|行不行|好嗎/.test(text)) {
+    npcSay(state, npc, warm
+      ? vpick(state, npc, {
+          gentle: ["可以呀，你開口的事，我哪次沒答應過？說吧，要我怎麼做。"],
+          bro: ["能！必須能！你說怎麼做，我立刻動起來。"],
+          default: ["可以。你說吧，要我怎麼配合？"],
+        })
+      : vpick(state, npc, {
+          shrewd: ["能不能，要看條件。你把計劃講清楚，我再決定。"],
+          default: ["這個嘛……要看情況。你先說說你的打算。"],
+        }));
+  } else {
+    npcSay(state, npc, vpick(state, npc, {
+      shrewd: [`你問「${echoOf(text)}」——我的答案是：關鍵在你下一步怎麼走。把你的想法講清楚，我幫你算利害。`],
+      gentle: [`你問的這個……我想了想，覺得只要我們一起面對，就沒什麼過不去的。你是怎麼想的？`],
+      bro: [`你問我「${echoOf(text)}」？兄弟我的答案就一句：幹就完了，怕什麼！你到底在猶豫啥？`],
+      default: [`這事說來話長。簡單講，就是各方都在等一個時機——而你，可能就是那個變數。你怎麼看？`],
+    }));
+  }
 } else {
-npcSay(state, npc, pick(state, [
-warm? "嗯，我聽著呢。你說的，我都記在心裡。": "哦？有點意思，繼續說。",
-"原來如此。你的想法，總是跟別人不一樣。",
-warm? "跟你說話，總讓人安心。": "我明白了。這事，我會放在心上。",
-"好，我知道了。接下來你打算怎麼做？",
-state.player.goals ? `你不是一直想著「${state.player.goals}」嗎？這一步，可別走偏了。` : "你心裡那盤棋，我大概猜得到幾分。",
-npc.relationship ? `咱們是${npc.relationship}，有話你就直說，不用繞。` : "有話直說吧。",
-]));
-changeTrust(state, npc.id, 1, "交談");
+  // 閒聊：接住他說的話題往下聊，不套模板
+  changeTrust(state, npc.id, 1, "交談");
+  const echo = echoOf(text);
+  npcSay(state, npc, vpick(state, npc, {
+    bro: [`「${echo}」——哈哈，你這話我愛聽。然後呢？接著說，兄弟我聽著呢。`,
+      `嗯，你說的我懂。${prevTopic ? "剛才聊到" + prevTopic + "，正好接著說。" : "最近你那邊怎麼樣？有沒有什麼新進展？"}`],
+    gentle: [`嗯，我聽著呢。你說「${echo}」，我都記在心裡了。然後呢？慢慢說，我不急。`,
+      `跟你說話，總讓人安心。你今天過得好嗎？有沒有想跟我分享的事？`],
+    shrewd: [`「${echo}」，有意思。這話背後，你真正的打算是什麽？說出來，我們算算這筆帳。`,
+      `我聽懂了。${state.player.goals ? "你不是一直想著「" + state.player.goals + "」嗎？這一步，可別走偏了。" : "接下來你打算怎麼做？給我一個具體的計劃。"}`],
+    sly: [`呵，「${echo}」……你這話裡，怕是還藏著別的意思吧？說吧，到底想幹什麼？`],
+    formal: [`收到。您說的「${echo}」，我記下了。需要我這邊配合做什麼，您儘管吩咐。`],
+    auntie: [`哎喲，你說「${echo}」，阿姨聽著呢。最近吃得好睡得好嗎？別光忙事業，身體要顧。`],
+    elder: [`「${echo}」……嗯，老夫聽著。話說回來，你下一步打算如何？`],
+    loyal: [`你說的我都記下了。放心，有我在，沒人能動你分毫。接下來要我做什麼？`],
+    calm: [`「${echo}」，嗯。心靜下來，事情自然就清楚了。你慢慢說。`],
+    default: [`「${echo}」——原來如此。你的想法，總是跟別人不一樣。接下來你打算怎麼做？`,
+      warm ? "嗯，我聽著呢。你說的，我都記在心裡。然後呢？" : "哦？有點意思，繼續說。"],
+  }));
 }
 }
 
@@ -3381,5 +4031,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf };
 }

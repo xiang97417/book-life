@@ -252,4 +252,52 @@ ok(!g.presentNpcs(s9).some(x=>x.id==="rival"),"沒帶的人不憑空跟著到海
 ok(appSource.includes("伺服器喚醒中")&&appSource.includes("wakeServer")&&appSource.includes("AbortController"),"登入冷啟動喚醒提示+自動重試");
 ok(indexSource.includes('id="account-msg"'),"帳號彈窗有狀態訊息區");
 
+
+// 1.5.2：訊息 NPC 聰明回覆（截圖情境：陳總 214,060，用戶「你要先回答我」不能跳針重複）
+const s10=g.createGame({era:"modern",name:"云卿",money:500000,org:"星月集團"});
+const invDoc=s10.documents.find(d=>d.npcId==="investor");
+invDoc.amount=214060; invDoc.originalAmount=214060; invDoc.limit=Math.round(214060*1.35);
+const npcLines=(st,id)=>st.threads[id].filter(m=>m.from==="npc").map(m=>m.text);
+const lastLine=(st,id)=>npcLines(st,id).slice(-1)[0];
+g.sendMessage(s10,"investor","你要先回答我");
+ok(!lastLine(s10,"investor").includes("價錢的事")&&!lastLine(s10,"investor").includes("你出多少"),"「你要先回答我」不再重複逼問出價");
+ok(/回答|條款|占股|到帳/.test(lastLine(s10,"investor")),"NPC 先回答條款問題");
+g.sendMessage(s10,"investor","占股比例怎麼算？");
+ok(/股|比例|經營/.test(lastLine(s10,"investor")),"問占股有針對性回答");
+const amtBefore=invDoc.amount;
+g.sendMessage(s10,"investor","太少了，再加一點");
+ok(invDoc.amount>amtBefore,"嫌太少→NPC 讓步加價");
+g.sendMessage(s10,"investor","我出25萬");
+ok(/250,000|25萬/.test(lastLine(s10,"investor"))&&invDoc.amount<=250000,"出價被接招還價、不超過玩家出價");
+g.sendMessage(s10,"investor","哈哈你也太精了");
+ok(/笑|哈哈/.test(lastLine(s10,"investor")),"談判中開玩笑有反應不跳針");
+g.sendMessage(s10,"investor","不行，我不要");
+ok(!lastLine(s10,"investor").includes("你出多少"),"拒絕後換策略不重複逼問");
+g.sendMessage(s10,"investor","我再想想");
+ok(/想|明天|等你|猶豫/.test(lastLine(s10,"investor")),"再想想給總結與期限");
+const invLines=npcLines(s10,"investor");
+ok(invLines.every((x,i)=>i===0||x!==invLines[i-1]),"陳總連續回覆絕不重複同一句");
+// 談判中傳訊息給別人，不被談判綁架
+g.sendMessage(s10,"partner","兄弟，今天好累");
+ok(/累|扛|頂著|喘/.test(lastLine(s10,"partner")),"阿凱兄弟口吻回應疲累");
+g.sendMessage(s10,"partner","哈哈笑死");
+ok(/哈|逗|笑/.test(lastLine(s10,"partner")),"阿凱接笑話");
+g.sendMessage(s10,"crush","週末見面吃飯好嗎");
+ok(/見|咖啡館|等你/.test(lastLine(s10,"crush")),"小芸溫柔答應見面");
+g.sendMessage(s10,"rival","趙經理，你在幹嘛");
+ok(!/罵|難聽/.test(lastLine(s10,"rival")),"「幹嘛」不誤判粗口");
+// 說話模式同樣聰明
+const s11=g.createGame({era:"modern",name:"云卿",money:500000});
+const d11=s11.documents.find(d=>d.npcId==="investor"); d11.amount=214060; d11.limit=Math.round(214060*1.35);
+s11.locationId="office"; s11.period=1;
+g.processInput(s11,"你要先回答我","say");
+const sayNpc=[...s11.log].reverse().find(e=>e.type==="npc");
+ok(sayNpc&&!sayNpc.text.includes("你出多少")&&/回答|條款|問我答|答案/.test(sayNpc.text),"說話模式「先回答我」也先回答不跳針");
+// 連續三輪閒聊不重複
+const s12=g.createGame({era:"modern",name:"云卿",money:50000});
+["今天天氣不錯","我剛去跑步","晚上想看電影"].forEach(t=>g.sendMessage(s12,"partner",t));
+const pLines=npcLines(s12,"partner");
+ok(pLines.length>=3&&new Set(pLines.slice(-3)).size===3,"連續三輪閒聊回覆不重複");
+ok(g.intentOf("你要先回答我")==="demandAnswer"&&g.voiceOf(g.npcDef(s12,"investor"))==="shrewd"&&g.voiceOf(g.npcDef(s12,"partner"))==="bro","意圖與性格口吻辨識正確");
+
 console.log(`\nALL ${n} TESTS PASS`);
