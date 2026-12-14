@@ -346,7 +346,8 @@ function migrateState(state) {
   if (!state.savedAt) state.savedAt = 0; // v3：存檔時間戳，雲端合併以新者勝
   if (!Array.isArray(state.companions)) state.companions = []; // 明確帶著一起走的人
   if (!state.pendingScene || typeof state.pendingScene !== "object") state.pendingScene = null;
-  state.version = 6; // v6：人物可自訂能不能說話 + 場景跳換先詢問 + 人物出現合理性（隨存檔雲端同步）
+  state.version = 7; // v7：模擬人生生活引擎（需求/時間/工作/技能/家具）
+  ensureLife(state);
   ensureThreads(state);
   // 每次載入都依目前身份／背景／資產／住所重算，不能沿用舊存檔的 facts。
   normalizeWorldState(state);
@@ -756,7 +757,7 @@ function createGame(setup) {
 const era = ERAS[setup.era] || ERAS.ancient;
 const rngSeed = Math.floor(Math.random() * 1e9);
 const state = {
-version: 6, savedAt: Date.now(),
+version: 7, savedAt: Date.now(),
 pendingScene: null, companions: [],
 bookId: setup.bookId || ("book-" + Date.now().toString(36) + Math.floor(Math.random()*1e6).toString(36)),
 bookTitle: cleanText(setup.bookTitle, 80) || cleanText(setup.worldName, 60) || era.name,
@@ -805,7 +806,8 @@ state.quests = [
 { id: "q_rep", title: "嶄露頭角", desc: "讓你的聲望達到 70，成為圈子裡響噹噹的人物。", progress: 50, goal: 70, done: false, rewardText: "被動收入提升"},
 { id: "q_rich", title: "財富自由之路", desc: "讓你的金錢達到起始金額的兩倍。", progress: state.player.money, goal: Math.max(1000, state.player.money * 2), done: false, rewardText: "聲望 +15"},
 ];
-pushLog(state, "chapter", null, "第一章 · 穿越");
+ensureLife(state);
+pushLog(state, "chapter", null, "🏠 模擬人生開始");
 pushLog(state, "narrator", null, state.facts && state.facts.hasVilla
 ? era.opening + " 你如今住在自己的別墅裡，庭院安靜、管家已備好早餐——這裡沒有房東，只有屬於你的生活與野心。"
 : era.opening);
@@ -2555,6 +2557,7 @@ return state;
 
 pushLog(state, "player-act", state.player.name, text);
 const t = text;
+if (tryLifeText(state, t)) { checkQuests(state); return state; }
 
 // ── 查看類 ──
 if (/^(幫助|玩法|說明|help)$/i.test(t)) {
@@ -2900,6 +2903,302 @@ function chooseNewerSave(local, cloud, deletedAt) {
   return local || cloud || null;
 }
 
+
+/* ══════════ 模擬人生生活引擎（2.0） ══════════ */
+const NEED_DEFS = [
+  { id:"hunger", icon:"🍚", name:"飽食" }, { id:"energy", icon:"⚡", name:"精力" },
+  { id:"hygiene", icon:"🛁", name:"衛生" }, { id:"bladder", icon:"🚽", name:"膀胱" },
+  { id:"social", icon:"💬", name:"社交" }, { id:"fun", icon:"🎮", name:"娛樂" },
+  { id:"comfort", icon:"🛋️", name:"舒適" },
+];
+const SKILL_DEFS = [
+  { id:"cooking", icon:"🍳", name:"廚藝" }, { id:"fitness", icon:"💪", name:"健身" },
+  { id:"charm", icon:"✨", name:"魅力" }, { id:"logic", icon:"🧠", name:"邏輯" },
+  { id:"creative", icon:"🎨", name:"創意" },
+];
+const FURNITURE = [
+  { id:"sofa", icon:"🛋️", name:"舒服沙發", price:3000, comfort:8, fun:2 },
+  { id:"tv", icon:"📺", name:"大電視", price:6000, comfort:4, fun:10 },
+  { id:"bed", icon:"🛏️", name:"好床墊", price:5000, comfort:10, fun:0 },
+  { id:"desk", icon:"🖥️", name:"工作桌＋電腦", price:8000, comfort:5, fun:4 },
+  { id:"plant", icon:"🪴", name:"綠色盆栽", price:800, comfort:4, fun:0 },
+  { id:"lamp", icon:"💡", name:"暖光立燈", price:1200, comfort:5, fun:0 },
+  { id:"console", icon:"🎮", name:"遊戲主機", price:9000, comfort:2, fun:14 },
+  { id:"bath", icon:"🛁", name:"按摩浴缸", price:12000, comfort:14, fun:4 },
+  { id:"kitchen", icon:"🍳", name:"高級廚具組", price:7000, comfort:6, fun:2 },
+  { id:"bookshelf", icon:"📚", name:"整牆書櫃", price:4500, comfort:6, fun:4 },
+];
+function lifeScale(state){ const e=eraOf(state); return Math.max(0.01,(e.moneyDefault||50000)/50000); }
+function lifePrice(state,n){ return Math.max(1,Math.round(n*lifeScale(state))); }
+function deriveJob(state){
+  const t=((state.player.background||"")+" "+(state.player.org||"")+" "+(state.player.assets||""));
+  if(/董事長|總裁|繼承人|老闆|集團|侯|王爺|掌門/.test(t)) return {title:"老闆／掌權者",salary:30000};
+  if(/學生|學子|弟子|校園/.test(t)) return {title:"學生（兼職）",salary:3000};
+  if(/醫|大夫|郎中/.test(t)) return {title:"醫生",salary:16000};
+  if(/廚|餐廳/.test(t)) return {title:"廚師",salary:9000};
+  if(/商|生意|商行|業務/.test(t)) return {title:"商人／業務",salary:12000};
+  if(/侍衛|鏢|劍客|俠/.test(t)) return {title:"護衛／鏢師",salary:8000};
+  return {title:"上班族",salary:8000};
+}
+function ensureLife(state){
+  if(!state.life||typeof state.life!=="object") state.life={};
+  const L=state.life;
+  if(L.hour==null) L.hour=8;
+  if(!L.needs) L.needs={hunger:75,energy:85,hygiene:80,bladder:85,social:65,fun:60,comfort:65};
+  NEED_DEFS.forEach(d=>{ if(L.needs[d.id]==null)L.needs[d.id]=70; L.needs[d.id]=clamp(Math.round(L.needs[d.id]),0,100); });
+  if(!L.skills) L.skills={};
+  SKILL_DEFS.forEach(d=>{ if(!L.skills[d.id])L.skills[d.id]={lv:1,xp:0}; });
+  if(!L.job){ const j=deriveJob(state); L.job={title:j.title,level:1,xp:0,salary:j.salary,worked:0}; }
+  if(!Array.isArray(L.furniture)) L.furniture=[];
+  if(L.pendingEvent===undefined) L.pendingEvent=null;
+  if(!L.lastResult) L.lastResult="新的一天開始了。看看需求條，點一個行動吧！";
+  // 住所影響舒適下限：別墅/豪宅舒服，宿舍普通
+  const f=state.facts||{};
+  L.homeBonus=(f.housing==="villa"||f.housing==="mansion"||f.housing==="palace")?20:(f.ownedHome?10:0);
+  L.furnitureBonus=L.furniture.reduce((a,id)=>{const x=FURNITURE.find(y=>y.id===id);return a+(x?x.comfort:0);},0);
+  return L;
+}
+function lifeMood(state){
+  const L=ensureLife(state); const vals=NEED_DEFS.map(d=>L.needs[d.id]);
+  const avg=vals.reduce((a,b)=>a+b,0)/vals.length; const low=Math.min.apply(null,vals);
+  const score=avg-(low<25?18:low<40?8:0);
+  if(score>=75)return{icon:"😄",name:"超開心",score};
+  if(score>=60)return{icon:"🙂",name:"心情不錯",score};
+  if(score>=45)return{icon:"😐",name:"普通",score};
+  if(score>=30)return{icon:"😖",name:"不太舒服",score};
+  return{icon:"😫",name:"快崩潰了",score};
+}
+function lifeClock(state){ const h=ensureLife(state).hour%24; const label=h<5?"深夜":h<8?"清晨":h<11?"早上":h<14?"中午":h<17?"下午":h<19?"傍晚":h<23?"晚上":"深夜"; return {hour:h,label,text:label+" "+String(h).padStart(2,"0")+":00"}; }
+function sceneKind(state){
+  const loc=locationDef(state,state.locationId); const n=(loc.name||"")+(loc.id||"");
+  if(loc.id===homeLocationId(state)||/家|別墅|公寓|出租屋|閨房|書房|客棧|宿舍|莊園|府邸/.test(n))return"home";
+  if(/公司|辦公|董事|銀行|正廳|山門|集團|會議/.test(n))return"work";
+  if(/咖啡|餐廳|酒樓|茶/.test(n))return"food";
+  if(/商場|市集|小鎮|市場|街/.test(n))return"shop";
+  if(/花園|竹林|校園|古寺|碼頭|公園|海邊|學校/.test(n))return"park";
+  return"general";
+}
+const LIFE_ACTIONS=[
+ {id:"eat_home",icon:"🍚",name:"吃家常飯",scenes:["home"],hours:1,cost:60,needs:{hunger:45,comfort:5},text:"吃了一頓熱飯，肚子舒服多了。"},
+ {id:"cook",icon:"🍳",name:"自己煮飯",scenes:["home"],hours:2,cost:40,needs:{hunger:55,fun:8},skill:"cooking",text:"親手煮了一桌菜，成就感滿滿。"},
+ {id:"sleep",icon:"😴",name:"睡覺",scenes:["home"],hours:6,needs:{energy:75,comfort:10,hunger:-15,bladder:-25},text:"睡了一大覺，醒來神清氣爽。"},
+ {id:"nap",icon:"💤",name:"小睡一下",scenes:["home","general","park"],hours:1,needs:{energy:25,comfort:5},text:"瞇了一會兒，精神回來一點。"},
+ {id:"shower",icon:"🚿",name:"洗澡",scenes:["home"],hours:1,needs:{hygiene:70,comfort:8,fun:4},text:"洗得香香的，整個人清爽了。"},
+ {id:"toilet",icon:"🚽",name:"上廁所",scenes:["home","work","food","shop","park","general"],hours:0,needs:{bladder:85,comfort:5},text:"解決了，舒服！"},
+ {id:"tv",icon:"📺",name:"看電視",scenes:["home"],hours:2,needs:{fun:40,comfort:15,energy:-5},text:"追了兩集劇，笑到不行。"},
+ {id:"phone",icon:"📱",name:"滑手機",scenes:["home","work","food","shop","park","general"],hours:1,needs:{fun:22,social:10,energy:-4},text:"滑了一小時手機，看到好多有趣的東西。"},
+ {id:"game",icon:"🎮",name:"打電動",scenes:["home"],hours:2,needs:{fun:48,energy:-8,hunger:-8},text:"打電動打到忘我，超爽。"},
+ {id:"clean",icon:"🧹",name:"打掃家裡",scenes:["home"],hours:1,needs:{comfort:22,hygiene:8,energy:-10},text:"家裡變得乾淨整齊，心情都好了。"},
+ {id:"read",icon:"📖",name:"讀書學習",scenes:["home","park","general"],hours:2,needs:{fun:12,energy:-6},skill:"logic",text:"讀了兩小時書，腦袋變聰明了。"},
+ {id:"draw",icon:"🎨",name:"畫畫創作",scenes:["home","park"],hours:2,needs:{fun:30,energy:-5},skill:"creative",text:"完成了一幅作品，自己看了都滿意。"},
+ {id:"work",icon:"💼",name:"上班工作",scenes:["work","general","home"],hours:4,needs:{energy:-28,hunger:-22,fun:-12,social:8,bladder:-20},skill:"logic",work:true,text:"認真工作了半天。"},
+ {id:"parttime",icon:"🧑‍🍳",name:"打工兼職",scenes:["food","shop","general","work"],hours:3,needs:{energy:-22,hunger:-18,social:10},parttime:true,text:"打工結束，領到工錢。"},
+ {id:"study",icon:"🎓",name:"上課進修",scenes:["park","work","general"],hours:3,cost:300,needs:{energy:-15,fun:5},skill:"logic",text:"上完一堂課，學到不少新東西。"},
+ {id:"eat_out",icon:"🍜",name:"外食吃大餐",scenes:["food","shop","general"],hours:1,cost:350,needs:{hunger:65,fun:18,comfort:8},text:"吃了一頓好吃的，幸福感爆棚。"},
+ {id:"coffee",icon:"☕",name:"喝咖啡放鬆",scenes:["food","shop","general"],hours:1,cost:120,needs:{energy:18,fun:15,comfort:10,bladder:-15},text:"一杯咖啡，慢慢享受午後。"},
+ {id:"shop",icon:"🛍️",name:"逛街買東西",scenes:["shop","general"],hours:2,cost:600,needs:{fun:35,energy:-10,hunger:-10},skill:"charm",text:"逛街買了新東西，心情大好。"},
+ {id:"exercise",icon:"🏃",name:"運動健身",scenes:["park","home","general"],hours:1,needs:{energy:-15,hunger:-15,hygiene:-25,fun:15},skill:"fitness",health:4,text:"運動完流了一身汗，身體更健康了。"},
+ {id:"walk",icon:"🌳",name:"散步看風景",scenes:["park","general","shop"],hours:1,needs:{fun:20,comfort:10,energy:-5},text:"散散步吹吹風，煩惱都散了。"},
+ {id:"fish",icon:"🎣",name:"釣魚",scenes:["park"],hours:3,needs:{fun:32,hunger:-12,energy:-8},fish:true,text:"釣魚時光，悠閒自在。"},
+ {id:"chat",icon:"💬",name:"找人聊天",scenes:["home","work","food","shop","park","general"],hours:1,needs:{social:42,fun:15},social:true,text:"聊得很開心。"},
+ {id:"date",icon:"💞",name:"約人出去玩",scenes:["food","shop","park","general"],hours:3,cost:400,needs:{social:55,fun:40,energy:-12,hunger:-10},date:true,text:"一起出去玩，感情升溫了。"},
+ {id:"gift",icon:"🎁",name:"送禮物",scenes:["home","work","food","shop","park","general"],hours:1,cost:500,needs:{social:25,fun:10},gift:true,text:"對方收到禮物超開心。"},
+];
+function lifeActionsFor(state){ const k=sceneKind(state); return LIFE_ACTIONS.filter(a=>a.scenes.includes(k)); }
+function relationStage(trust){ return trust>=90?"戀人／摯愛":trust>=75?"曖昧／好友":trust>=55?"朋友":trust>=35?"認識":"陌生"; }
+function gainSkill(state,id,amt){
+  if(!id)return ""; const L=ensureLife(state),sk=L.skills[id]; if(!sk)return "";
+  sk.xp+=amt||14; let up="";
+  while(sk.xp>=100&&sk.lv<10){ sk.xp-=100; sk.lv++; up=" 🎉 "+(SKILL_DEFS.find(d=>d.id===id)||{}).name+"升到 Lv."+sk.lv+"！"; }
+  return up;
+}
+function decayNeeds(state,hours){
+  const L=ensureLife(state); if(!hours)return;
+  const d={hunger:5,energy:4,hygiene:2.5,bladder:7,social:2,fun:3,comfort:1.5};
+  NEED_DEFS.forEach(x=>{ L.needs[x.id]=clamp(Math.round(L.needs[x.id]-d[x.id]*hours),0,100); });
+}
+function applyNeeds(state,delta){
+  const L=ensureLife(state);
+  Object.keys(delta||{}).forEach(k=>{ if(L.needs[k]!=null)L.needs[k]=clamp(Math.round(L.needs[k]+delta[k]),0,100); });
+}
+function lifeWarnings(state){
+  const L=ensureLife(state); const low=NEED_DEFS.filter(d=>L.needs[d.id]<25);
+  return low.map(d=>d.icon+d.name+"快見底了！");
+}
+const LIFE_EVENTS=[
+ {text:"鄰居敲門送來一盤水果，說是謝謝你平常的照顧。",choices:[{label:"開心收下",needs:{social:18,hunger:12},reply:"水果很甜，心裡也甜。"},{label:"婉拒好意",needs:{social:-5},reply:"鄰居有點失望地走了。"}]},
+ {text:"路上撿到一個錢包，裡面有錢和證件。",choices:[{label:"送去派出所",money:200,needs:{social:10},reply:"失主很感謝，還給了你謝禮。"},{label:"自己留著",money:1500,needs:{fun:-10},reply:"錢是多了，但心裡有點不安。"}]},
+ {text:"家裡突然停電了！",choices:[{label:"點蠟燭看書",needs:{fun:12,comfort:-8},skill:"logic",reply:"燭光下讀書，別有一番滋味。"},{label:"出門散步",needs:{fun:18,energy:-6},reply:"去外面走走，電也剛好來了。"}]},
+ {text:"朋友傳訊息約你週末聚餐。",choices:[{label:"答應參加",cost:300,needs:{social:35,fun:25,hunger:25},reply:"聚餐超熱鬧，笑到肚子痛。"},{label:"說太累了",needs:{energy:15,social:-8},reply:"在家休息，朋友說下次一定要來。"}]},
+ {text:"路邊小貓一直跟著你喵喵叫。",choices:[{label:"買罐頭餵牠",cost:80,needs:{fun:22,social:8},reply:"小貓吃得開心，蹭了蹭你的腳。"},{label:"摸摸牠就走",needs:{fun:10},reply:"小貓目送你離開。"}]},
+ {text:"公司／學校有個表現機會，主管問你要不要接。",choices:[{label:"勇敢接下",needs:{energy:-15,social:12},skill:"charm",jobXp:30,reply:"你表現得很好，大家都刮目相看！"},{label:"推給別人",needs:{comfort:10},reply:"輕鬆是輕鬆，機會也溜走了。"}]},
+];
+function maybeLifeEvent(state){
+  const L=ensureLife(state); if(L.pendingEvent)return null;
+  if(rand(state)<0.28){ L.pendingEvent=JSON.parse(JSON.stringify(pick(state,LIFE_EVENTS))); return L.pendingEvent; }
+  return null;
+}
+function chooseLifeEvent(state,idx){
+  const L=ensureLife(state); if(!L.pendingEvent)return null;
+  const c=L.pendingEvent.choices[idx]||L.pendingEvent.choices[0];
+  if(c.cost)state.player.money=Math.max(0,state.player.money-lifePrice(state,c.cost));
+  if(c.money)state.player.money+=lifePrice(state,c.money);
+  applyNeeds(state,c.needs); const up=gainSkill(state,c.skill,16);
+  if(c.jobXp)L.job.xp+=c.jobXp;
+  L.pendingEvent=null; L.lastResult=c.reply+up;
+  pushLog(state,"system",null,"🎲 "+c.reply+up);
+  return c.reply;
+}
+function proactiveMessage(state){
+  const npcs=allNpcs(state).filter(n=>state.npcs[n.id]&&state.npcs[n.id].met);
+  if(!npcs.length||rand(state)>0.35)return null;
+  const n=pick(state,npcs); if(!npcCanSpeak(n))return null;
+  const lines=["在幹嘛呀？今天過得怎麼樣？","剛想到你，最近還好嗎？","有空一起吃飯嗎？","今天天氣不錯，要不要出去走走？","跟你分享一個好消息，我今天超順利的！"];
+  receiveMessage(state,n.id,pick(state,lines));
+  return n;
+}
+function doLifeAction(state,actionId,targetNpcId){
+  const L=ensureLife(state);
+  const a=LIFE_ACTIONS.find(x=>x.id===actionId); if(!a)return null;
+  const era=eraOf(state); let extra="";
+  const cost=a.cost?lifePrice(state,a.cost):0;
+  if(cost&&state.player.money<cost){ L.lastResult="💸 錢不夠啦！先去工作賺錢吧。"; pushLog(state,"system",null,L.lastResult); return {ok:false,text:L.lastResult}; }
+  if(cost)state.player.money-=cost;
+  decayNeeds(state,a.hours||0);
+  applyNeeds(state,a.needs);
+  if(a.health)state.player.health=clamp(state.player.health+a.health,0,100);
+  extra+=gainSkill(state,a.skill,16);
+  const mood=lifeMood(state);
+  if(a.work){
+    const eff=mood.score<35?0.6:mood.score>=70?1.25:1;
+    const pay=Math.round(lifePrice(state,L.job.salary/4)*L.job.level*eff/ (L.job.level>1?L.job.level*0.7:1));
+    const wage=Math.max(lifePrice(state,500),pay);
+    state.player.money+=wage; L.job.worked++; L.job.xp+=25;
+    extra+=" 💰 薪水 +"+fmt(wage)+" "+era.currency;
+    if(L.job.xp>=100&&L.job.level<5){ L.job.xp-=100; L.job.level++; extra+=" 🎉 升職了！現在是 "+L.job.title+" Lv."+L.job.level+"，薪水變高了！"; }
+  }
+  if(a.parttime){ const wage=lifePrice(state,900+Math.round(rand(state)*600)); state.player.money+=wage; extra+=" 💰 工錢 +"+fmt(wage)+" "+era.currency; }
+  if(a.fish){ const r=rand(state); if(r<0.45){ const v=lifePrice(state,300+Math.round(rand(state)*700)); state.player.money+=v; applyNeeds(state,{hunger:15}); extra+=" 🎣 釣到大魚，賣了 +"+fmt(v)+" "+era.currency+"！"; } else extra+=" 🎣 今天魚不太捧場，但心情放鬆了。"; }
+  if(a.social||a.date||a.gift){
+    const here=presentNpcs(state); const pool=here.length?here:allNpcs(state);
+    const n=(targetNpcId&&allNpcs(state).find(x=>x.id===targetNpcId))||pool[Math.floor(rand(state)*pool.length)];
+    if(n&&state.npcs[n.id]){ state.npcs[n.id].met=true; const gain=a.gift?12:a.date?10:6; state.npcs[n.id].trust=clamp(state.npcs[n.id].trust+gain,0,100);
+      extra+=" "+n.avatar+" "+n.name+"好感 +"+gain+"（"+relationStage(state.npcs[n.id].trust)+"）";
+      if(npcCanSpeak(n))receiveMessage(state,n.id,a.gift?"謝謝你的禮物，我超喜歡的！":a.date?"今天跟你出去玩好開心，下次再約！":"剛剛聊天很開心，有空再聊！");
+    }
+  }
+  // 家具/住所加成：回家舒適慢慢回
+  if(sceneKind(state)==="home")applyNeeds(state,{comfort:Math.round((L.homeBonus+L.furnitureBonus)/4)});
+  // 時間推進
+  L.hour+=(a.hours||0);
+  let newDayNote="";
+  while(L.hour>=24){ L.hour-=24; state.day+=1; newDayNote=" 🌅 新的一天開始了（第 "+state.day+" 天）！";
+    if(state.player.passiveIncome>0)state.player.money+=state.player.passiveIncome;
+    proactiveMessage(state);
+  }
+  state.period=L.hour<5?6:L.hour<8?0:L.hour<11?1:L.hour<14?2:L.hour<17?3:L.hour<19?4:5;
+  state.player.energy=L.needs.energy;
+  const warn=lifeWarnings(state);
+  L.lastResult=a.icon+" "+a.text+extra+newDayNote+(warn.length?" ⚠️ "+warn.join(" "):"");
+  pushLog(state,"system",null,L.lastResult);
+  maybeLifeEvent(state);
+  if(rand(state)<0.2)proactiveMessage(state);
+  return {ok:true,text:L.lastResult};
+}
+function buyFurniture(state,id){
+  const L=ensureLife(state); const f=FURNITURE.find(x=>x.id===id); if(!f)return null;
+  if(L.furniture.includes(id)){ L.lastResult="家裡已經有"+f.name+"了。"; return {ok:false,text:L.lastResult}; }
+  const price=lifePrice(state,f.price);
+  if(state.player.money<price){ L.lastResult="💸 錢不夠買"+f.name+"（要 "+fmt(price)+"）。"; pushLog(state,"system",null,L.lastResult); return {ok:false,text:L.lastResult}; }
+  state.player.money-=price; L.furniture.push(id); ensureLife(state);
+  applyNeeds(state,{comfort:f.comfort,fun:f.fun});
+  L.lastResult=f.icon+" 買了"+f.name+"放回家裡，舒適度提升！";
+  pushLog(state,"system",null,L.lastResult);
+  return {ok:true,text:L.lastResult};
+}
+function travelLife(state,locId){
+  const loc=allLocations(state).find(l=>l.id===locId); if(!loc)return null;
+  const L=ensureLife(state); decayNeeds(state,1); L.hour+=1;
+  if(L.hour>=24){L.hour-=24;state.day+=1;}
+  state.locationId=loc.id;
+  presentNpcs(state).forEach(n=>{state.npcs[n.id].met=true;});
+  L.lastResult=loc.icon+" 來到"+loc.name+"。";
+  pushLog(state,"system",null,L.lastResult);
+  return loc;
+}
+
+
+/* 自由打字 → 真的執行生活行動（像真的人生） */
+function tryLifeText(state,t){
+  if(/查看文件|文件匣|調查|談判|出價|成交|簽署|簽約|使用.+道具|查看四周|幫助|玩法|遇到.+?(朋友|叫|的人)|我的.+?來了|朋友.+?來了/.test(t))return false;
+  ensureLife(state);
+  // 傳訊息給某人
+  const msgM=t.match(/(?:傳訊息|發訊息|私訊|line|賴)(?:給)?(.{1,8}?)(?:說|：|:)(.+)/i);
+  const npcs=allNpcs(state);
+  const findNpc=str=>npcs.find(n=>str&&str.includes(n.name))||npcs.find(n=>{const sh=n.name.replace(/姑娘|掌櫃|總|經理|大夫|侍衛|秘書|行長|夫人|劍客|娘子|師兄|醫仙|鏢頭|阿姨/g,"");return sh.length>=2&&str&&str.includes(sh);});
+  if(msgM){ const n=findNpc(msgM[1])||findNpc(t); if(n){ sendMessage(state,n.id,msgM[2].replace(/^[：:]/,"").trim()); applyNeeds(state,{social:12}); ensureLife(state).lastResult="📩 已傳訊息給"+n.name+"，他回你了（點訊息看）。"; return true; } }
+  const npc=findNpc(t);
+  if(npc&&/帶著|一起去|陪我去/.test(t))state.companions=[npc.id];
+  // 去某地：已知地點或回家
+  let travelled=false;
+  if(/回家|在家|回房間|回別墅|回公寓|回出租屋/.test(t)&&sceneKind(state)!=="home"){ travelLife(state,homeLocationId(state)); travelled=true; }
+  else{
+    const loc=allLocations(state).find(l=>l.id!==state.locationId&&(t.includes(l.name)||(l.keywords||[]).some(k=>k.length>=2&&t.includes(k)&&/去|前往|到|逛/.test(t))));
+    if(loc&&/去|前往|到|逛/.test(t)){ travelLife(state,loc.id); travelled=true; }
+  }
+  if(!travelled){ const sn0=parseSceneName(t); if(sn0){ const f0=findOrCreateLocation(state,sn0); if(f0&&f0.loc.id!==state.locationId&&(f0.created||f0.loc.custom)){ travelLife(state,f0.loc.id); travelled=true; } } }
+  const rules=[
+    [/約.+?(看電影|吃飯|出去|玩|逛|約會)|看電影|約會/,"date"],
+    [/送禮|送.+禮物|買禮物給/,"gift"],
+    [/聊天|聊聊|談心|說說話/,"chat"],
+    [/煮飯|做飯|下廚/,"cook"],
+    [/夜市|吃大餐|餐廳|吃東西|吃飯|吃麵|吃火鍋|外食|覓食/,"eat_out"],
+    [/在家吃|吃家常|吃早餐|吃午餐|吃晚餐|吃點東西|肚子餓/,"eat_home"],
+    [/睡覺|睡一覺|上床睡|補眠/,"sleep"],
+    [/洗澡|淋浴|泡澡/,"shower"],
+    [/廁所|尿尿|大便/,"toilet"],
+    [/看電視|追劇/,"tv"],
+    [/滑手機|玩手機|看手機|刷影片/,"phone"],
+    [/躺著|躺一下|小睡|休息一下|瞇一下/,"nap"],
+    [/打電動|玩遊戲|打遊戲/,"game"],
+    [/打掃|整理房間|洗衣服|做家事/,"clean"],
+    [/讀書|看書|學習|複習/,"read"],
+    [/畫畫|創作|寫作|彈琴|唱歌/,"draw"],
+    [/打工|兼職|外送/,"parttime"],
+    [/上班|工作|開會|加班|處理業務/,"work"],
+    [/上課|進修|補習/,"study"],
+    [/咖啡|喝茶|奶茶/,"coffee"],
+    [/逛街|購物|買衣服|買東西/,"shop"],
+    [/運動|跑步|健身|游泳|打球|瑜珈/,"exercise"],
+    [/釣魚/,"fish"],
+    [/散步|走走|逛公園|看風景|兜風/,"walk"],
+  ];
+  for(const [re,id] of rules){
+    if(re.test(t)){
+      // 行動不在此場景就先移動到適合場景（自由行動不卡關）
+      const a=LIFE_ACTIONS.find(x=>x.id===id);
+      if(a&&!travelled&&!a.scenes.includes(sceneKind(state))){
+        if(a.scenes.includes("home"))travelLife(state,homeLocationId(state));
+        else{ const dest=allLocations(state).find(l=>{const keep=state.locationId;state.locationId=l.id;const k=sceneKind(state);state.locationId=keep;return a.scenes.includes(k);});
+          if(dest)travelLife(state,dest.id); }
+      }
+      doLifeAction(state,id,npc?npc.id:null);
+      return true;
+    }
+  }
+  if(!travelled){ const sn=parseSceneName(t); if(sn){ const found=findOrCreateLocation(state,sn); if(found&&found.loc.id!==state.locationId){ travelLife(state,found.loc.id); travelled=true; } } }
+  if(travelled){ ensureLife(state).lastResult="📍 到了"+locationDef(state,state.locationId).name+"。看看想做什麼，點行動或直接打字都可以。"; return true; }
+  if(npc&&/找|見|陪|跟/.test(t)){ doLifeAction(state,"chat",npc.id); return true; }
+  // 其他自由行動：真的做，耗時間、影響需求，像真的人生
+  const L=ensureLife(state); decayNeeds(state,1); L.hour+=1; if(L.hour>=24){L.hour-=24;state.day+=1;}
+  applyNeeds(state,{fun:10,energy:-6,social:npc?15:0});
+  if(npc&&state.npcs[npc.id]){state.npcs[npc.id].met=true;state.npcs[npc.id].trust=clamp(state.npcs[npc.id].trust+4,0,100);}
+  L.lastResult="✨ 你做了：「"+t+"」"+(npc?"，"+npc.name+"陪著你，心情不錯。":"，過了一段屬於自己的時間。");
+  pushLog(state,"system",null,L.lastResult);
+  maybeLifeEvent(state);
+  return true;
+}
+
 /* ───────────────────────── UI ───────────────────────── */
 if (typeof document !== "undefined") {
   let state = null;
@@ -3020,7 +3319,7 @@ if (typeof document !== "undefined") {
 
   function renderLog(scrollToBottom) {
     const log = $("story-log");
-    log.innerHTML = state.log.map(entryHtml).join("");
+    log.innerHTML = state.log.slice(-25).map(entryHtml).join("");
     log.querySelectorAll("[data-reply-msg]").forEach(el =>
       el.addEventListener("click", () => openMessages(el.dataset.replyNpc, el.dataset.replyMsg)));
     if (scrollToBottom) log.scrollTop = log.scrollHeight;
@@ -3121,7 +3420,7 @@ if (typeof document !== "undefined") {
   function renderChips() {
     const era = eraOf(state);
     const chips = [];
-    chips.push({ label: "👀 查看四周", act: "查看四周" });
+    
     chips.push({ label: "🔍 調查四周", act: "調查四周" });
     if (pendingDocs(state).length) chips.push({ label: "🗂️ 查看文件", act: "查看文件" });
     const here = presentNpcs(state);
@@ -3149,8 +3448,40 @@ if (typeof document !== "undefined") {
     });
   }
 
+
+  function renderLife(){
+    const el=$("life-panel"); if(!el||!state)return;
+    const L=ensureLife(state), era=eraOf(state), mood=lifeMood(state), clock=lifeClock(state);
+    const loc=locationDef(state,state.locationId);
+    const needs=NEED_DEFS.map(d=>{const v=L.needs[d.id];const cls=v<25?"need-low":v<45?"need-mid":"need-ok";
+      return `<div class="need ${cls}"><span>${d.icon} ${d.name}</span><div class="need-bar"><i style="width:${v}%"></i></div><b>${v}</b></div>`;}).join("");
+    const places=allLocations(state).map(l=>`<button type="button" class="place-btn ${l.id===state.locationId?"active":""}" data-life-place="${l.id}">${l.icon} ${esc(l.name.replace(/你的|家族/g,""))}</button>`).join("");
+    const acts=lifeActionsFor(state).map(a=>`<button type="button" class="life-act" data-life-action="${a.id}"><span class="life-act-icon">${a.icon}</span><span>${a.name}</span><small>${a.hours?a.hours+"小時":"一下子"}${a.cost?" · "+fmt(lifePrice(state,a.cost))+era.currency:""}</small></button>`).join("");
+    const skills=SKILL_DEFS.map(d=>`<span class="skill-chip">${d.icon} ${d.name} Lv.${L.skills[d.id].lv}</span>`).join("");
+    const people=allNpcs(state).map(n=>{const st=state.npcs[n.id]||{trust:50};return `<button type="button" class="person-chip" data-life-person="${n.id}"><span class="avatar">${esc(n.avatar)}</span>${esc(n.name)}<small>${relationStage(st.trust)} ${st.trust}</small></button>`;}).join("");
+    const furn=FURNITURE.map(f=>{const owned=L.furniture.includes(f.id);return `<button type="button" class="furn-btn" data-life-buy="${f.id}" ${owned?"disabled":""}>${f.icon} ${f.name}<small>${owned?"已擁有":fmt(lifePrice(state,f.price))+" "+era.currency}</small></button>`;}).join("");
+    const ev=L.pendingEvent?`<div class="life-event"><div>🎲 ${esc(L.pendingEvent.text)}</div><div class="life-event-btns">${L.pendingEvent.choices.map((c,i)=>`<button type="button" class="btn btn-gold" data-life-event="${i}">${esc(c.label)}</button>`).join("")}</div></div>`:"";
+    el.innerHTML=`
+      <div class="life-head"><div><div class="life-clock">📅 第${state.day}天 · ${clock.text}</div>
+      <div class="life-loc">${loc.icon} ${esc(loc.name)}</div></div>
+      <div class="life-mood">${mood.icon}<small>${mood.name}</small></div></div>
+      <div class="life-money">💰 ${fmt(state.player.money)} ${era.currency}　💼 ${esc(L.job.title)} Lv.${L.job.level}（上班一次約 ${fmt(lifePrice(state,L.job.salary/4))}）</div>
+      <div class="needs-grid">${needs}</div>
+      <div class="life-result">${esc(L.lastResult)}</div>
+      ${ev}
+      <div class="life-sec">📍 去哪裡</div><div class="places-row">${places}</div>
+      <div class="life-sec">✨ 做什麼（點一下就好，也可以打字）</div><div class="life-actions">${acts}</div>
+      <div class="life-sec">👥 人物（點了傳訊息）</div><div class="people-row">${people}</div>
+      <div class="life-sec">⭐ 技能</div><div class="skills-row">${skills}</div>
+      <details class="furn-box"><summary>🛋️ 買家具佈置家裡</summary><div class="furn-grid">${furn}</div></details>`;
+    el.querySelectorAll("[data-life-action]").forEach(b=>b.addEventListener("click",()=>{doLifeAction(state,b.dataset.lifeAction);afterAction();}));
+    el.querySelectorAll("[data-life-place]").forEach(b=>b.addEventListener("click",()=>{if(b.dataset.lifePlace!==state.locationId)travelLife(state,b.dataset.lifePlace);afterAction();}));
+    el.querySelectorAll("[data-life-event]").forEach(b=>b.addEventListener("click",()=>{chooseLifeEvent(state,Number(b.dataset.lifeEvent));afterAction();}));
+    el.querySelectorAll("[data-life-buy]").forEach(b=>b.addEventListener("click",()=>{buyFurniture(state,b.dataset.lifeBuy);afterAction();}));
+    el.querySelectorAll("[data-life-person]").forEach(b=>b.addEventListener("click",()=>openMessages(b.dataset.lifePerson)));
+  }
   function renderAll(scroll) {
-    renderStats(); renderScene(); renderLog(scroll); renderSide(); renderChips(); renderSceneConfirm();
+    renderStats(); renderScene(); renderLife(); renderLog(scroll); renderSide(); renderChips(); renderSceneConfirm();
   }
   function afterAction() {
     renderAll(true);
@@ -4031,5 +4362,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf, NEED_DEFS, SKILL_DEFS, FURNITURE, LIFE_ACTIONS, ensureLife, lifeMood, lifeClock, sceneKind, lifeActionsFor, doLifeAction, buyFurniture, travelLife, chooseLifeEvent, relationStage, gainSkill, tryLifeText };
 }

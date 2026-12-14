@@ -695,3 +695,39 @@ img,canvas,video,svg{max-width:100%}
   .chat-bubble{max-width:88%}
   .btn-send{padding:0 18px}
 }
+
+/* ── 模擬人生 2.0 ── */
+.life-panel{background:linear-gradient(160deg,#fffaf0,#fdf1d7);border:1px solid #e8d5a8;border-radius:20px;padding:14px;margin:10px 0;box-shadow:0 4px 18px rgba(122,85,20,.12)}
+.life-head{display:flex;justify-content:space-between;align-items:center}
+.life-clock{font-size:19px;font-weight:800;color:#5b3d0e}
+.life-loc{font-size:14px;color:#8a6a2f;margin-top:2px}
+.life-mood{font-size:34px;text-align:center;line-height:1}
+.life-mood small{display:block;font-size:12px;color:#8a6a2f;margin-top:3px}
+.life-money{margin:10px 0;font-weight:700;color:#6b4a12;background:#fff3d6;border-radius:12px;padding:8px 10px}
+.needs-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px 14px}
+.need{display:flex;align-items:center;gap:6px;font-size:13px}
+.need span{width:58px;flex:none}.need b{width:26px;text-align:right}
+.need-bar{flex:1;height:10px;background:#eadfc4;border-radius:99px;overflow:hidden}
+.need-bar i{display:block;height:100%;border-radius:99px;background:#58b368;transition:width .3s}
+.need-mid .need-bar i{background:#f2b33d}.need-low .need-bar i{background:#e05252}
+.need-low{color:#b3261e;font-weight:700}
+.life-result{margin:12px 0;background:#fff;border:1px solid #ecd9ac;border-radius:14px;padding:10px 12px;font-size:15px;line-height:1.5}
+.life-sec{font-weight:800;color:#5b3d0e;margin:14px 0 8px}
+.places-row,.people-row,.skills-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+.place-btn,.person-chip,.skill-chip{flex:none;border:1px solid #dec27f;background:#fff;border-radius:99px;padding:9px 13px;font-size:14px;cursor:pointer}
+.place-btn.active{background:#8a5a12;color:#fff;border-color:#8a5a12}
+.person-chip{display:flex;align-items:center;gap:6px}.person-chip small{color:#8a6a2f}
+.skill-chip{background:#fff8e8}
+.life-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.life-act{display:flex;flex-direction:column;align-items:center;gap:2px;padding:13px 4px;border:1px solid #e3cd8f;border-radius:16px;background:#fff;font-size:14px;font-weight:700;cursor:pointer;min-height:78px}
+.life-act:active{transform:scale(.97);background:#ffefc4}
+.life-act-icon{font-size:27px}.life-act small{font-weight:400;color:#97793d;font-size:11px}
+.life-event{background:#fff0f0;border:1px solid #f0b4b4;border-radius:14px;padding:12px;margin:10px 0}
+.life-event-btns{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.furn-box{margin-top:14px}.furn-box summary{font-weight:800;color:#5b3d0e;cursor:pointer;padding:6px 0}
+.furn-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.furn-btn{border:1px solid #dec27f;background:#fff;border-radius:14px;padding:10px;text-align:left;cursor:pointer;font-size:14px}
+.furn-btn small{display:block;color:#97793d;margin-top:2px}.furn-btn:disabled{opacity:.55}
+.log-sec{margin-top:16px}
+.story-log{max-height:46vh}
+@media (max-width:430px){.life-actions{grid-template-columns:repeat(3,1fr)}.needs-grid{grid-template-columns:1fr 1fr}}

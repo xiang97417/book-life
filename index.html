@@ -24,7 +24,7 @@
     <div class="setup-inner">
       <div class="seal">穿書</div>
       <h1 class="game-title">穿書人生</h1>
-      <p class="game-sub">你睜開眼，已經是書裡的人。<br>身份由你定，台詞由你說，命運由你改。</p>
+      <p class="game-sub">模擬人生式生活：吃飯、睡覺、工作、約會、買家具。<br>點按鈕或打字，怎麼過日子由你決定。</p>
 
       <div class="account-box">
         <p id="account-box">☁️ 訪客模式也能玩；登入後進度自動雲端存檔，換手機、更新 App 都不會消失。</p>
@@ -104,7 +104,7 @@
         <p class="setup-note">💡 進遊戲後，「更多 → 人設／背景」隨時可以改：你的身份、性格、錢、世界背景，連 NPC 的名字、性格、跟你的關係都能改，立刻生效。</p>
 
         <button type="submit" class="btn btn-gold btn-big">✦ 睜開眼睛，進入書中 ✦</button>
-        <p class="setup-note">玩法：用自己的話輸入「行動」或「台詞」，遊戲絕不會替你說話。<br>文件可以閱讀、簽署、拒絕、談判；道具可以獲得與使用；生意可以討價還價。</p>
+        <p class="setup-note">玩法：看需求條，點行動卡過日子；也可以打字自由決定（去夜市吃東西、約人看電影），傳訊息和面對面對話都可以。</p>
       </form>
     </div>
   </div>
@@ -132,6 +132,8 @@
         </div>
         
       </div>
+      <div id="life-panel" class="life-panel"></div>
+      <div class="life-sec log-sec">📝 生活日誌</div>
       <div id="story-log" class="story-log" aria-live="polite"></div>
       <div id="scene-confirm" class="scene-confirm hidden">
         <span id="scene-confirm-text"></span>
@@ -146,10 +148,10 @@
           <button id="mode-act" class="mode-btn active" type="button">🎬 行動</button>
           <button id="mode-say" class="mode-btn" type="button">💬 說話</button>
         </div>
-        <textarea id="player-input" rows="2" placeholder="輸入你想做的事，例如：走向書桌，拿起那封信仔細看"></textarea>
+        <textarea id="player-input" rows="2" placeholder="打字決定你要做什麼：去夜市吃東西／約小芸看電影／在家躺著滑手機"></textarea>
         <button id="btn-send" class="btn btn-gold btn-send" type="button">送出</button>
       </div>
-      <p class="input-hint" id="input-hint">行動模式：描述你做什麼。切換「說話」則是逐字說出你的台詞，NPC 會直接回應你說的話。Enter 送出、Shift+Enter 換行。</p>
+      <p class="input-hint" id="input-hint">🎬 行動：打字決定做什麼，真的會執行（改場景／需求／金錢／關係）。💬 說話：逐字說出你的台詞，對方會回應。也可以點上方按鈕，怎麼玩都行。</p>
     </div>
 
     <aside class="side-col">
@@ -194,10 +196,10 @@
     </aside>
   </main>
 
-  <button id="fab-action" class="m3-fab" type="button" aria-label="輸入行動或台詞"><span aria-hidden="true">✍️</span><span class="fab-label">行動</span></button>
+  <button id="fab-action" class="m3-fab" type="button" aria-label="輸入行動或台詞"><span aria-hidden="true">✍️</span><span class="fab-label">打字</span></button>
 
   <nav class="m3-bottom-nav" aria-label="主要導覽">
-    <button type="button" class="m3-nav-item active" data-nav="story" aria-selected="true"><span class="m3-nav-icon">📖</span><span class="m3-nav-label">劇情</span></button>
+    <button type="button" class="m3-nav-item active" data-nav="story" aria-selected="true"><span class="m3-nav-icon">🏠</span><span class="m3-nav-label">生活</span></button>
     <button type="button" class="m3-nav-item" data-nav="messages" aria-selected="false"><span class="m3-nav-icon">💬<span id="nav-msg-badge" class="nav-badge hidden"></span></span><span class="m3-nav-label">訊息</span></button>
     <button type="button" class="m3-nav-item" data-nav="people" aria-selected="false"><span class="m3-nav-icon">👥</span><span class="m3-nav-label">人物</span></button>
     <button type="button" class="m3-nav-item" data-nav="library" aria-selected="false"><span class="m3-nav-icon">📚</span><span class="m3-nav-label">書架</span></button>

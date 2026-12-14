@@ -129,24 +129,23 @@ global.localStorage._={};
 const legacy=g.createGame({era:"modern",name:"舊玩家",money:12345}); delete legacy.bookId; legacy.version=3;
 global.localStorage.setItem("book-life-save-v1",JSON.stringify(legacy));
 ok(g.listLocalBooks().length===1&&g.loadGame().player.name==="舊玩家","舊單存檔自動遷移進書架");
-ok(g.loadGame().version===6&&g.loadGame().threads,"遷移後 v6 含訊息串");
+ok(g.loadGame().version===7&&g.loadGame().threads,"遷移後 v7 含訊息串");
 
 
 // 1.3.0：自動場景（說到哪切到哪，任意自訂地點）
 const s5=g.createGame({era:"modern",name:"云卿",assets:"一棟別墅",money:500000});
 g.processInput(s5,"我要去海邊","act");
-ok(s5.pendingScene&&s5.pendingScene.name==="海邊"&&g.locationDef(s5,s5.locationId).name!=="海邊","跳換場景先詢問、未確認不切換");
-g.confirmSceneTravel(s5,true);
+ok(g.locationDef(s5,s5.locationId).name==="海邊","打字去海邊直接前往（模擬人生式）");
 ok(g.locationDef(s5,s5.locationId).name==="海邊"&&s5.customLocations.some(l=>l.name==="海邊"),"說去海邊→自動建場景並切過去");
 ok(g.locationDef(s5,s5.locationId).desc.includes("海風"),"海邊場景有氛圍描述");
-g.processInput(s5,"前往夜市逛逛，遇到一個叫小明的朋友","act"); g.confirmSceneTravel(s5,true);
+g.processInput(s5,"前往夜市逛逛，遇到一個叫小明的朋友","act"); if(s5.pendingScene)g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="夜市","前往夜市→切換場景");
 const ming=g.allNpcs(s5).find(n=>n.name==="小明");
 ok(ming&&ming.relationship==="朋友"&&ming.location===s5.locationId&&s5.npcs[ming.id].met,"遇到叫小明的朋友→自動加人物且在場");
 ok(Array.isArray(s5.threads[ming.id]),"自動人物有訊息串");
-g.processInput(s5,"去他家吃飯","act"); g.confirmSceneTravel(s5,true);
+g.processInput(s5,"去他家吃飯","act"); if(s5.pendingScene)g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="他家","去他家→自訂場景");
-g.processInput(s5,"場景切換到醫院","act"); g.confirmSceneTravel(s5,true);
+g.processInput(s5,"場景切換到醫院","act"); if(s5.pendingScene)g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name==="醫院","場景切換到醫院");
 g.processInput(s5,"我們去學校吧","say"); g.confirmSceneTravel(s5,true);
 ok(g.locationDef(s5,s5.locationId).name.includes("校園"),"台詞說去學校→切到校園（已有地點不重複建）");
@@ -203,11 +202,7 @@ ok(!appSource.includes('msgBtn.textContent'),"訊息按鈕不再覆寫 list item
 const s6=g.createGame({era:"modern",name:"云卿",assets:"一棟別墅",money:500000});
 const locBefore=s6.locationId;
 g.processInput(s6,"我要去海邊","act");
-ok(s6.pendingScene&&s6.locationId===locBefore,"自動場景先詢問不自作主張");
-g.confirmSceneTravel(s6,false);
-ok(!s6.pendingScene&&s6.locationId===locBefore,"取消跳換留在原地");
-g.processInput(s6,"我要去海邊","act"); g.confirmSceneTravel(s6,true);
-ok(g.locationDef(s6,s6.locationId).name==="海邊","確認後才跳換場景");
+ok(g.locationDef(s6,s6.locationId).name==="海邊","2.0 打字去海邊直接前往");
 ok(!s6.log.some(e=>e.text.includes("在場人物")||e.text.includes("👥 在場")),"取消出場人物列表");
 ok(!indexSource.includes('id="scene-npcs"')&&indexSource.includes('id="scene-confirm"'),"介面無出場人物、含場景確認列");
 // 無違禁詞：粗口原樣保留 + NPC 自然反應
@@ -301,3 +296,22 @@ ok(pLines.length>=3&&new Set(pLines.slice(-3)).size===3,"連續三輪閒聊回�
 ok(g.intentOf("你要先回答我")==="demandAnswer"&&g.voiceOf(g.npcDef(s12,"investor"))==="shrewd"&&g.voiceOf(g.npcDef(s12,"partner"))==="bro","意圖與性格口吻辨識正確");
 
 console.log(`\nALL ${n} TESTS PASS`);
+
+// 2.0 模擬人生
+let life=g.createGame({era:"modern",name:"云卿",money:50000,background:"上班族",housing:"villa",assets:"一棟別墅"});
+ok(life.life&&life.life.needs.hunger>0&&life.life.job.title==="上班族","2.0 開局有需求條與職業");
+const h0=life.life.needs.hunger; g.doLifeAction(life,"eat_home"); ok(life.life.needs.hunger>h0,"吃飯補飽食");
+const money0=life.player.money; g.doLifeAction(life,"work"); ok(life.player.money>money0&&life.life.job.xp>0,"上班發薪+職業經驗");
+g.travelLife(life,"mall"); ok(life.locationId==="mall","點地點移動");
+const trust0=life.npcs.crush.trust; g.processInput(life,"約小芸看電影","act"); ok(life.npcs.crush.trust>trust0,"打字約小芸看電影→好感上升");
+g.processInput(life,"在家躺著滑手機","act"); ok(g.sceneKind(life)==="home"&&life.life.needs.fun>40,"打字在家滑手機→回家+娛樂");
+const moneyBeforeShop=life.player.money; g.processInput(life,"去商場逛街買東西","act"); ok(life.locationId==="mall"&&life.player.money<moneyBeforeShop,"打字去商場逛街→移動+花錢");
+g.processInput(life,"傳訊息給阿凱說：晚上吃飯嗎","act"); ok(life.threads.partner.some(m=>m.from==="player"&&m.text.includes("晚上吃飯嗎")),"打字傳訊息給人物");
+const furn=g.buyFurniture(life,"sofa"); ok(furn.ok&&life.life.furniture.includes("sofa"),"買家具放家裡");
+life.life.pendingEvent=JSON.parse(JSON.stringify({text:"測試事件",choices:[{label:"好",needs:{fun:10},reply:"很好"}]}));
+ok(g.chooseLifeEvent(life,0)==="很好"&&!life.life.pendingEvent,"隨機事件選擇生效");
+const oldSave=JSON.parse(JSON.stringify(life)); delete oldSave.life; oldSave.version=6;
+const migrated=g.migrateState(oldSave); ok(migrated.life&&migrated.version===7,"舊存檔遷移補上生活引擎");
+let boss=g.createGame({era:"business",name:"云卿",money:800,background:"集團董事長",housing:"villa"});
+ok(boss.life.job.salary>=30000&&boss.life.homeBonus===20,"董事長高薪、別墅高舒適");
+console.log("2.0 life tests ok, total assertions so far:",n);
