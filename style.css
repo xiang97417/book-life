@@ -629,3 +629,69 @@ body{
 .scene-confirm .btn{min-height:48px;padding:10px 18px}
 #account-msg{color:var(--gold-dark,#8a6d1a);font-weight:700;min-height:1.4em}
 #p-npc-can-speak{width:22px;height:22px;vertical-align:middle;margin-right:8px}
+
+/* ═══ 1.5.1：手機邊框貼合，不跑版、不用放大縮小 ═══
+   WebView 若回報較寬的 viewport（overview 縮放），舊版 900px 斷點會誤判成
+   桌機雙欄，內容只佔左半、長句溢出右邊。手機版斷點放寬到 1100px，
+   且所有容器鎖 100% 寬、禁止橫向溢出，字級固定 px。 */
+html,body{width:100%;max-width:100%;overflow-x:clip}
+body{font-size:16px}
+img,canvas,video,svg{max-width:100%}
+.game-screen,.setup-screen{width:100%;max-width:100%}
+.layout>*,.side-col,.story-col,.panel{min-width:0}
+.story-log,.chat-bubble,.doc-body,.doc-terms,.entry,.msg-preview,.book-sub,
+.identity-line,.item-desc,.q-desc,.chat-quote,.doc-reply-bubble{
+  overflow-wrap:anywhere;word-break:break-word}
+.modal{width:100%;max-width:100%}
+.paper.m3-sheet{margin:0 auto}
+.chat-threads{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding-bottom:4px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;max-width:100%}
+.chat-threads::-webkit-scrollbar{display:none}
+.chat-thread-chip{flex:0 0 auto;white-space:nowrap}
+.chat-composer,.doc-reply-composer{max-width:100%}
+.chat-composer textarea,.doc-reply-composer textarea{flex:1 1 auto;min-width:0;width:100%}
+.chat-composer .btn,.doc-reply-composer .btn{flex:0 0 auto}
+.quick-chips,.stats-bar{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.quick-chips::-webkit-scrollbar{display:none}
+.doc-actions{flex-wrap:wrap}
+.doc-actions .btn{flex:1 1 40%;min-width:0}
+.persona-actions{flex-wrap:wrap}
+#signature-pad{width:100%;max-width:100%}
+.era-cards{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.topbar-title,.m3-list-text,.msg-meta,.book-meta{min-width:0}
+
+/* 手機/窄視窗：一欄、底部導航、sheet 全寬貼邊（蓋掉 901px 桌機規則） */
+@media (max-width:1100px){
+  .game-screen{padding-left:0;padding-bottom:calc(var(--m3-nav-h) + var(--sab) + 20px)}
+  .layout{grid-template-columns:minmax(0,1fr)}
+  .story-log{height:auto;overflow:visible;padding:14px 2px 6px}
+  .input-box{position:sticky;bottom:calc(var(--m3-nav-h) + var(--sab) + 8px);z-index:20;
+    background:var(--m3-card);padding:8px 0 2px;border-radius:20px;max-width:100%}
+  .game-screen[data-active-view="story"] .side-col{display:none}
+  .game-screen:not([data-active-view="story"]) .story-col{display:none}
+  .game-screen[data-active-view="messages"] .panel:not([data-view="messages"]),
+  .game-screen[data-active-view="people"] .panel:not([data-view="people"]),
+  .game-screen[data-active-view="more"] .panel:not([data-view="more"]){display:none}
+  .m3-bottom-nav{left:0;right:0;top:auto;bottom:0;width:auto;flex-direction:row;
+    justify-content:initial;gap:0;
+    padding:8px calc(8px + var(--sar)) var(--sab) calc(8px + var(--sal));
+    box-shadow:0 -1px 0 rgba(120,90,40,.20)}
+  .m3-nav-item{flex:1;width:auto}
+  .m3-fab{bottom:calc(var(--m3-nav-h) + var(--sab) + 16px)}
+  .modal{align-items:flex-end;padding:0}
+  .paper.m3-sheet{width:100%;max-width:100%;border-radius:28px 28px 0 0;max-height:92dvh;
+    padding-left:calc(18px + var(--sal));padding-right:calc(18px + var(--sar))}
+  .toast{bottom:calc(var(--m3-nav-h) + var(--sab) + 84px)}
+  .setup-book{width:100%}
+  .form-grid{grid-template-columns:minmax(0,1fr)}
+  .form-grid .span2{grid-column:span 1}
+}
+@media (max-width:560px){
+  .game-title{font-size:34px;letter-spacing:6px}
+  .setup-book{padding:24px 16px 22px}
+  .paper.m3-sheet{padding-left:calc(14px + var(--sal));padding-right:calc(14px + var(--sar))}
+  .story-col{padding:16px 14px 12px}
+  .layout{padding-left:calc(10px + var(--sal));padding-right:calc(10px + var(--sar))}
+  .chat-bubble{max-width:88%}
+  .btn-send{padding:0 18px}
+}

@@ -1,6 +1,6 @@
 // 《穿書人生》 service worker: cache the app shell for offline play.
 // Bump CACHE_VERSION whenever app files change.
-const CACHE_VERSION = 'book-life-v7';
+const CACHE_VERSION = 'book-life-v8';
 const APP_SHELL = [
   './',
   './index.html',
