@@ -2989,10 +2989,46 @@ const FURNITURE = [
 ];
 function lifeScale(state){ const e=eraOf(state); return Math.max(0.01,(e.moneyDefault||50000)/50000); }
 function lifePrice(state,n){ return Math.max(1,Math.round(n*lifeScale(state))); }
+
+/* ── 2.0.1 玩家人設也要被世界認真對待 ──
+   身份/職業/作息/性格/財富影響：開局時間與狀態、可用行動（開會決策/上課考試/
+   夜班上班/獨處充電）、行動結果、隨機事件、NPC 態度。設定了就真的不一樣。 */
+function playerProfile(state){
+  const pl=state.player||{};
+  const t=[pl.background,pl.org,pl.personality,pl.goals,pl.assets,pl.backstory].filter(Boolean).join("；");
+  return {
+    chairman:/董事長|總裁|CEO|老闆|老板|創始人|集團/.test(t),
+    student:/學生|學子|大學生|高中生|研究生|校園/.test(t),
+    nightShift:/夜班|大夜|夜勤|值夜|通宵工作/.test(t),
+    introvert:/內向|社恐|安靜|不愛社交|喜歡獨處|宅/.test(t),
+    extrovert:/外向|活潑|愛交朋友|社交達人|熱情開朗/.test(t),
+    wealthy:(pl.money||0)>=500000||/有錢|富豪|豪門|別墅|跑車|豪車|鉅富/.test(t),
+    poor:(pl.money||0)<3000&&!/有錢|富|別墅/.test(t),
+    like:((t.match(/(?:喜歡|愛吃|愛喝|最愛)([^，。；、！？]{1,8})/)||[])[1]||"").trim(),
+    dislike:((t.match(/(?:討厭|最怕|怕|忌諱|不喜歡)([^，。；、！？]{1,8})/)||[])[1]||"").trim(),
+  };
+}
+const PERSONA_ACTIONS=[
+ {id:"meeting",icon:"🏢",name:"開會決策",scenes:["work","home","general"],hours:3,needs:{energy:-20,social:15,fun:-5},skill:"logic",work:true,when:"chairman",text:"主持會議、拍板決策，下屬們把你的話都記下來了。"},
+ {id:"exam",icon:"📝",name:"上課考試",scenes:["general","work","park"],hours:3,needs:{energy:-18,fun:-8,social:10},skill:"logic",when:"student",text:"上完課又考完試，腦袋快冒煙，但學到很多。"},
+ {id:"nightwork",icon:"🌙",name:"夜班上班",scenes:["work","home","general"],hours:6,needs:{energy:-35,hunger:-25,fun:-10},work:true,when:"nightShift",text:"夜班熬過去了，天亮下班，城市才剛醒。"},
+ {id:"alone",icon:"🛋️",name:"獨處充電",scenes:["home","park","general"],hours:2,needs:{fun:30,comfort:25,energy:10},when:"introvert",text:"一個人安安靜靜待著，電量慢慢充回來了。"},
+ {id:"party",icon:"🎉",name:"聚會派對",scenes:["food","shop","general","park"],hours:3,cost:300,needs:{social:60,fun:50,energy:-15},social:true,when:"extrovert",text:"跟朋友們玩瘋了，你就是全場氣氛擔當。"},
+];
+const PERSONA_EVENTS={
+ nightShift:[{text:"🌙 夜班同事問你要不要換班，下週他有事。",choices:[{label:"答應換班",reply:"你答應了，同事欠你一個人情。",needs:{social:15,energy:-10}},{label:"婉拒",reply:"你婉拒了，自己的作息自己顧。",needs:{comfort:10}}]},
+  {text:"🍜 深夜下班，路邊宵夜攤還亮著燈。",choices:[{label:"吃一碗熱的",reply:"深夜的熱湯，是一天最好的結尾。",needs:{hunger:40,comfort:20},cost:150},{label:"回家睡覺",reply:"你忍住回家，倒頭就睡。",needs:{energy:25}}]}],
+ student:[{text:"📚 明天有重要考試，朋友約你出去玩。",choices:[{label:"在家複習",reply:"你複習到深夜，心裡踏實多了。",skill:"logic",needs:{energy:-15}},{label:"出去放鬆",reply:"玩得很開心，考試就……隨緣吧。",needs:{fun:35,social:25}}]}],
+ chairman:[{text:"🏢 董事會臨時要你拍板一個大投資案。",choices:[{label:"果斷批准",reply:"你拍板了，團隊立刻動起來。",money:20000,needs:{energy:-10}},{label:"再評估",reply:"你要求更多數據，謹慎是你的風格。",skill:"logic"}]}],
+ introvert:[{text:"📱 朋友傳訊息約聚餐，去了要社交一整晚。",choices:[{label:"去一下就走",reply:"你露了臉，聊了幾句就先回家充電。",needs:{social:25,energy:-15}},{label:"婉拒，在家休息",reply:"你婉拒了，在家安安靜靜，舒服。",needs:{comfort:25,fun:15}}]}],
+ wealthy:[{text:"🥂 慈善晚宴邀請函送到了，圈子裡的人都會去。",choices:[{label:"出席捐款",reply:"你出手大方，名聲又漲了一截。",cost:5000,needs:{social:30,fun:20}},{label:"低調不去",reply:"你把邀請函收進抽屜，低調過日子。",needs:{comfort:15}}]}],
+};
 function deriveJob(state){
   const t=((state.player.background||"")+" "+(state.player.org||"")+" "+(state.player.assets||""));
   if(/董事長|總裁|繼承人|老闆|集團|侯|王爺|掌門/.test(t)) return {title:"老闆／掌權者",salary:30000};
   if(/學生|學子|弟子|校園/.test(t)) return {title:"學生（兼職）",salary:3000};
+  if(/夜班|大夜|夜勤|值夜/.test(t)) return {title:"夜班工作者",salary:10000};
+  if(/老師|教師|教授/.test(t)) return {title:"老師",salary:11000};
   if(/醫|大夫|郎中/.test(t)) return {title:"醫生",salary:16000};
   if(/廚|餐廳/.test(t)) return {title:"廚師",salary:9000};
   if(/商|生意|商行|業務/.test(t)) return {title:"商人／業務",salary:12000};
@@ -3002,15 +3038,19 @@ function deriveJob(state){
 function ensureLife(state){
   if(!state.life||typeof state.life!=="object") state.life={};
   const L=state.life;
-  if(L.hour==null) L.hour=8;
-  if(!L.needs) L.needs={hunger:75,energy:85,hygiene:80,bladder:85,social:65,fun:60,comfort:65};
+  const pp=playerProfile(state);
+  if(L.hour==null) L.hour=pp.nightShift?16:8; // 夜班人下午起床
+  if(!L.needs) L.needs={hunger:75,energy:85,hygiene:80,bladder:85,social:pp.introvert?80:65,fun:60,comfort:pp.wealthy?80:65};
   NEED_DEFS.forEach(d=>{ if(L.needs[d.id]==null)L.needs[d.id]=70; L.needs[d.id]=clamp(Math.round(L.needs[d.id]),0,100); });
   if(!L.skills) L.skills={};
   SKILL_DEFS.forEach(d=>{ if(!L.skills[d.id])L.skills[d.id]={lv:1,xp:0}; });
   if(!L.job){ const j=deriveJob(state); L.job={title:j.title,level:1,xp:0,salary:j.salary,worked:0}; }
   if(!Array.isArray(L.furniture)) L.furniture=[];
   if(L.pendingEvent===undefined) L.pendingEvent=null;
-  if(!L.lastResult) L.lastResult="新的一天開始了。看看需求條，點一個行動吧！";
+  if(!L.lastResult) L.lastResult=pp.nightShift?"下午四點，你睡醒了。夜班人的白天才剛開始，看看需求條吧！"
+    :pp.chairman?"新的一天，集團還等著你拍板。看看需求條，點一個行動吧！"
+    :pp.student?"新的一天，課表排得滿滿的。看看需求條，點一個行動吧！"
+    :"新的一天開始了。看看需求條，點一個行動吧！";
   // 住所影響舒適下限：別墅/豪宅舒服，宿舍普通
   const f=state.facts||{};
   L.homeBonus=(f.housing==="villa"||f.housing==="mansion"||f.housing==="palace")?20:(f.ownedHome?10:0);
@@ -3063,7 +3103,8 @@ const LIFE_ACTIONS=[
  {id:"date",icon:"💞",name:"約人出去玩",scenes:["food","shop","park","general"],hours:3,cost:400,needs:{social:55,fun:40,energy:-12,hunger:-10},date:true,text:"一起出去玩，感情升溫了。"},
  {id:"gift",icon:"🎁",name:"送禮物",scenes:["home","work","food","shop","park","general"],hours:1,cost:500,needs:{social:25,fun:10},gift:true,text:"對方收到禮物超開心。"},
 ];
-function lifeActionsFor(state){ const k=sceneKind(state); return LIFE_ACTIONS.filter(a=>a.scenes.includes(k)); }
+function lifeActionsFor(state){ const k=sceneKind(state); const pp=playerProfile(state);
+  return LIFE_ACTIONS.concat(PERSONA_ACTIONS.filter(a=>pp[a.when])).filter(a=>a.scenes.includes(k)); }
 function relationStage(trust){ return trust>=90?"戀人／摯愛":trust>=75?"曖昧／好友":trust>=55?"朋友":trust>=35?"認識":"陌生"; }
 function skillTitle(lv){return lv>=8?"大師":lv>=6?"精通":lv>=4?"熟練":lv>=2?"入門":"生疏";}
 function jobTitle(level){return level>=5?"高層":level>=4?"主管":level>=3?"骨幹":level>=2?"熟手":"新手";}
@@ -3096,7 +3137,10 @@ const LIFE_EVENTS=[
 ];
 function maybeLifeEvent(state){
   const L=ensureLife(state); if(L.pendingEvent)return null;
-  if(rand(state)<0.28){ L.pendingEvent=JSON.parse(JSON.stringify(pick(state,LIFE_EVENTS))); return L.pendingEvent; }
+  if(rand(state)<0.28){ const pp=playerProfile(state);
+    const mine=Object.keys(PERSONA_EVENTS).filter(k=>pp[k]).flatMap(k=>PERSONA_EVENTS[k]);
+    const pool=(mine.length&&rand(state)<0.6)?mine:LIFE_EVENTS;
+    L.pendingEvent=JSON.parse(JSON.stringify(pick(state,pool))); return L.pendingEvent; }
   return null;
 }
 function chooseLifeEvent(state,idx){
@@ -3126,7 +3170,7 @@ function proactiveMessage(state){
 }
 function doLifeAction(state,actionId,targetNpcId){
   const L=ensureLife(state);
-  const a=LIFE_ACTIONS.find(x=>x.id===actionId); if(!a)return null;
+  const a=LIFE_ACTIONS.concat(PERSONA_ACTIONS).find(x=>x.id===actionId); if(!a)return null;
   const era=eraOf(state); let extra="";
   const cost=a.cost?lifePrice(state,a.cost):0;
   if(cost&&state.player.money<cost){ L.lastResult="💸 錢不夠啦！先去工作賺錢吧。"; pushLog(state,"system",null,L.lastResult); return {ok:false,text:L.lastResult}; }
@@ -3165,6 +3209,14 @@ function doLifeAction(state,actionId,targetNpcId){
   }
   state.period=L.hour<5?6:L.hour<8?0:L.hour<11?1:L.hour<14?2:L.hour<17?3:L.hour<19?4:5;
   state.player.energy=L.needs.energy;
+  const pp=playerProfile(state);
+  if(pp.introvert&&(a.social||a.date)){ applyNeeds(state,{energy:-15,fun:-8}); extra+=" 😮‍💨 社交一整場，你有點累，想回家充電。"; }
+  if(pp.introvert&&["read","game","draw","fish","walk","alone"].includes(a.id)){ applyNeeds(state,{fun:10,comfort:8}); extra+=" 🛋️ 獨處時光最舒服了。"; }
+  if(pp.extrovert&&(a.social||a.date||a.id==="party")){ applyNeeds(state,{fun:15}); extra+=" 🎉 跟人一起玩，你越玩越有精神！"; }
+  if(pp.wealthy&&(a.id==="shop"||a.gift)) extra+=" 店員一眼認出你，態度恭敬得很。";
+  if(pp.poor&&a.id==="shop") extra+=" 你精打細算，只買真正需要的。";
+  if(pp.nightShift&&a.id==="sleep") extra+=" 白天補眠，窗簾拉好，夜班人的作息。";
+  if(pp.like&&a.text&&a.text.includes(pp.like)) extra+=" 正合你喜好！";
   const warn=lifeWarnings(state);
   L.lastResult=a.icon+" "+a.text+extra+newDayNote+(warn.length?" ⚠️ "+warn.join(" "):"");
   pushLog(state,"system",null,L.lastResult);
@@ -4429,5 +4481,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf, NEED_DEFS, SKILL_DEFS, FURNITURE, LIFE_ACTIONS, ensureLife, lifeMood, lifeClock, sceneKind, lifeActionsFor, doLifeAction, buyFurniture, travelLife, chooseLifeEvent, relationStage, gainSkill, tryLifeText, personaProfile, personaWrap, skillTitle, jobTitle };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf, NEED_DEFS, SKILL_DEFS, FURNITURE, LIFE_ACTIONS, ensureLife, lifeMood, lifeClock, sceneKind, lifeActionsFor, doLifeAction, buyFurniture, travelLife, chooseLifeEvent, relationStage, gainSkill, tryLifeText, personaProfile, personaWrap, skillTitle, jobTitle, playerProfile };
 }

@@ -348,3 +348,20 @@ console.log("2.0 life tests ok, total assertions so far:",n);
   ok(css.includes(".quick-chips{display:none!important}"),"舊快捷鈕列不再疊在生活頁");
 }
 console.log("2.0.1 人設/LV/穿模測試通過");
+
+// ── 2.0.1 玩家人設 ──
+{
+  let night=g.createGame({era:"modern",name:"云卿",background:"夜班工作者，上大夜班",personality:"內向，喜歡獨處",money:20000});
+  ok(g.playerProfile(night).nightShift&&g.playerProfile(night).introvert,"玩家人設解析：夜班+內向");
+  ok(night.life.hour===16,"夜班人下午4點起床開局");
+  ok(night.life.job.title.includes("夜班"),"夜班職業");
+  ok(g.lifeActionsFor(night).some(a=>a.id==="nightwork")||g.lifeActionsFor(night).some(a=>a.id==="alone"),"夜班/內向專屬行動出現");
+  const before=night.life.needs.energy;
+  const r=g.doLifeAction(night,"alone"); ok(r.ok&&r.text.includes("獨處"),"內向獨處充電有效果");
+  let stu=g.createGame({era:"modern",name:"小明",background:"大學生",money:5000});
+  ok(g.playerProfile(stu).student&&stu.life.job.title.includes("學生"),"學生身份");
+  let boss2=g.createGame({era:"modern",name:"云卿",background:"集團董事長",org:"云卿集團",money:9000000});
+  ok(g.playerProfile(boss2).chairman&&g.playerProfile(boss2).wealthy,"董事長+有錢人設");
+  ok(g.lifeActionsFor(boss2).some(a=>a.id==="meeting"),"董事長能開會決策");
+  console.log("2.0.1 玩家人設測試通過");
+}
