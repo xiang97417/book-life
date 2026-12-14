@@ -731,3 +731,15 @@ img,canvas,video,svg{max-width:100%}
 .log-sec{margin-top:16px}
 .story-log{max-height:46vh}
 @media (max-width:430px){.life-actions{grid-template-columns:repeat(3,1fr)}.needs-grid{grid-template-columns:1fr 1fr}}
+
+/* ═══ 2.0.1 修穿模：生活頁流式排版，元素不重疊 ═══
+   根因：.story-log 被 max-height 鎖住又 overflow:visible，
+   日誌內容溢出疊到快捷鈕/輸入框上。改為自然高度流式排版。 */
+.story-log{height:auto!important;max-height:none!important;overflow:visible!important}
+.quick-chips{display:none!important}
+.game-screen[data-active-view="story"] .m3-fab{display:none!important}
+.story-col,.life-panel,.entry,.input-box{position:static}
+.input-box{position:sticky}
+.entry{clear:both}
+.life-panel,.life-actions,.needs-grid,.places-row,.people-row,.skills-row{max-width:100%}
+.life-act{min-width:0}.life-act span{overflow-wrap:anywhere}

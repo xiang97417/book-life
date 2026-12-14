@@ -1730,6 +1730,62 @@ pushLog(state, "system", null, `💰 +${fmt(gain)} ${era.currency}（餘額 ${fm
 }
 
 /* ───────────────────────── NPC 對話回應 ───────────────────────── */
+
+/* ── 2.0.1 人設聰明化：解析用戶設定的人設，真的影響每句回覆 ──
+   玩家身份（董事長/總裁/老闆）→ 下屬 NPC 恭敬稱呼談公事；
+   NPC 性格（冷淡/傲嬌/溫柔）→ 句長與語氣；關係（青梅竹馬/戀人）→ 親暱記往事；
+   人設裡寫的喜歡/討厭 → 聊到時真的有反應。不與設定矛盾、千人千面。 */
+function personaProfile(state, npc) {
+  const npcText = [npc.role, npc.personality, npc.relationship, npc.goals, npc.appearance].filter(Boolean).join("；");
+  const pl = state.player || {};
+  const playerText = [pl.background, pl.org, pl.personality, pl.goals, pl.backstory].filter(Boolean).join("；");
+  const intimate = /青梅|竹馬|女朋友|男朋友|老婆|老公|妻子|丈夫|戀人|愛人|未婚|心上人/.test(npcText);
+  const rival = /死對頭|仇人|敵人|對手|競爭/.test(npcText);
+  const bossTitle = (/董事長/.test(playerText) && "董事長") || (/總裁|CEO/i.test(playerText) && "總裁") || (/老闆|老板|創始人|創辦人/.test(playerText) && "老闆") || "";
+  const subordinate = !intimate && !rival && (/員工|下屬|秘書|助理|保鑣|保鏢|司機|管家|侍衛|丫鬟|副手|部屬/.test(npcText) || (!!bossTitle && /經理|主管|職員|同事/.test(npcText) && !/競爭|對手/.test(npcText)));
+  const like = (npcText.match(/(?:喜歡|愛吃|愛喝|最愛)([^，。；、！？]{1,8})/) || [])[1] || "";
+  const dislike = (npcText.match(/(?:討厭|最怕|怕|忌諱|不喜歡)([^，。；、！？]{1,8})/) || [])[1] || "";
+  return {
+    cold: /高冷|冷淡|冷漠|寡言|冰山|淡泊|沉默寡言/.test(npcText),
+    tsundere: /傲嬌|嘴硬|刀子嘴/.test(npcText),
+    warm: /溫柔|溫婉|體貼|熱情|熱心|活潑|開朗/.test(npcText),
+    intimate, childhood: /青梅|竹馬|從小|小時候|兒時/.test(npcText),
+    rival, subordinate, address: subordinate ? (bossTitle || "您") : "",
+    elder: /長輩|父親|母親|祖母|奶奶|爺爺|師父|老夫人|侯爺/.test(npcText),
+    like: like.trim(), dislike: dislike.trim(),
+  };
+}
+function personaWrap(state, npc, text) {
+  const pf = personaProfile(state, npc);
+  const convo = convoOf(state, npc.id);
+  const userText = convo.lastUserText || "";
+  let t = String(text);
+  // 喜好/忌諱：聊到人設裡寫的東西，真的有反應
+  if (pf.like && userText.includes(pf.like) && !t.includes("最喜歡"))
+    t = `你提到的${pf.like}，我最喜歡了。` + t;
+  else if (pf.dislike && userText.includes(pf.dislike) && !t.includes("最怕"))
+    t = `別提${pf.dislike}了，我最怕那個。` + t;
+  if (pf.cold && !pf.intimate) {
+    // 冷淡：短句、不熱情、不囉嗦（保留第一句的關鍵資訊，含金額條款）
+    t = t.replace(/哈哈|呵呵|呀|呢|超開心的|！/g, "");
+    const parts = t.split(/(?<=[。？])/).filter(x => x.trim().length >= 4);
+    t = parts.length ? parts[0] : t;
+    if (t.length > 28) t = t.slice(0, 28).replace(/[^。]*$/, "") || t.slice(0, 28) + "…";
+    if (!/[。！？…]$/.test(t)) t += "。";
+    return t;
+  }
+  if (pf.tsundere && !t.startsWith("哼")) t = "哼，" + t + "……別誤會，我可不是特意幫你。";
+  if (pf.subordinate) {
+    t = t.replace(/你們/g, "您們").replace(/你/g, "您");
+    if (!t.includes(pf.address)) t = pf.address + "，" + t;
+    if (convo.turns % 3 === 2 && !/吩咐|交辦/.test(t)) t += "您交辦的事我都記著，有需要隨時吩咐。";
+  } else if (pf.childhood && convo.turns % 2 === 1 && !/小時候|從小/.test(t)) {
+    t += "你還記得小時候嗎？那時候你也是這樣，我一看就知道你在想什麼。";
+  } else if (pf.intimate && pf.warm && convo.turns % 3 === 2 && !/想你|陪你/.test(t)) {
+    t += "有你在，我就安心。";
+  }
+  return t;
+}
 function npcSay(state, npc, text) {
   if (!npc) return;
   state.npcs[npc.id].met = true;
@@ -1749,6 +1805,7 @@ function npcSay(state, npc, text) {
     if (state.log.length > 400) state.log = state.log.slice(-400);
     return;
   }
+  text = personaWrap(state, npc, text);
   const convo = convoOf(state, npc.id);
   if (convo.recentLines[convo.recentLines.length - 1] === text) {
     // 絕不連續重複同一句：換個方式推進對話
@@ -1813,6 +1870,8 @@ function voiceOf(npc) {
   const t = (npc.id || "") + " " + (npc.role || "") + " " + (npc.personality || "") + " " + (npc.relationship || "");
   if (/investor|banker|shen|投資人|行長|掌櫃|東家|精明|商人/.test(t)) return "shrewd";
   if (/partner|死黨|合夥人|熱血|豪爽/.test(t)) return "bro";
+  if (/高冷|冷淡|冷漠|寡言|冰山/.test(t)) return "calm";
+  if (/員工|下屬|部屬/.test(t)) return "formal";
   if (/crush|lin|溫婉|溫柔|青梅|心上人|女朋友|妻子|老婆/.test(t)) return "gentle";
   if (/secretary|秘書|助理|忠誠|忠直|幹練/.test(t)) return "formal";
   if (/rival|陰險|狡猾|心機|競爭對手/.test(t)) return "sly";
@@ -3006,10 +3065,12 @@ const LIFE_ACTIONS=[
 ];
 function lifeActionsFor(state){ const k=sceneKind(state); return LIFE_ACTIONS.filter(a=>a.scenes.includes(k)); }
 function relationStage(trust){ return trust>=90?"戀人／摯愛":trust>=75?"曖昧／好友":trust>=55?"朋友":trust>=35?"認識":"陌生"; }
+function skillTitle(lv){return lv>=8?"大師":lv>=6?"精通":lv>=4?"熟練":lv>=2?"入門":"生疏";}
+function jobTitle(level){return level>=5?"高層":level>=4?"主管":level>=3?"骨幹":level>=2?"熟手":"新手";}
 function gainSkill(state,id,amt){
   if(!id)return ""; const L=ensureLife(state),sk=L.skills[id]; if(!sk)return "";
   sk.xp+=amt||14; let up="";
-  while(sk.xp>=100&&sk.lv<10){ sk.xp-=100; sk.lv++; up=" 🎉 "+(SKILL_DEFS.find(d=>d.id===id)||{}).name+"升到 Lv."+sk.lv+"！"; }
+  while(sk.xp>=100&&sk.lv<10){ sk.xp-=100; sk.lv++; up=" 🎉 "+(SKILL_DEFS.find(d=>d.id===id)||{}).name+"更熟練了（"+skillTitle(sk.lv)+"）！"; }
   return up;
 }
 function decayNeeds(state,hours){
@@ -3053,7 +3114,13 @@ function proactiveMessage(state){
   const npcs=allNpcs(state).filter(n=>state.npcs[n.id]&&state.npcs[n.id].met);
   if(!npcs.length||rand(state)>0.35)return null;
   const n=pick(state,npcs); if(!npcCanSpeak(n))return null;
-  const lines=["在幹嘛呀？今天過得怎麼樣？","剛想到你，最近還好嗎？","有空一起吃飯嗎？","今天天氣不錯，要不要出去走走？","跟你分享一個好消息，我今天超順利的！"];
+  const pf=personaProfile(state,n);
+  const lines=pf.subordinate?[(pf.address||"您")+"，今天的行程我整理好了，您有空看一下嗎？",(pf.address||"您")+"，剛才那件事有新進度，我向您報告。"]
+    :pf.cold?["……在嗎。","有事找你，方便回一下。"]
+    :pf.childhood?["突然想到小時候我們一起玩的地方，好懷念。你在幹嘛？","你還記得小時候那件事嗎？我剛剛想到，笑出來了。"]
+    :pf.intimate?["在幹嘛呀？想你了，今天過得怎麼樣？","剛想到你，有空一起吃飯嗎？"]
+    :pf.rival?["聽說你最近很順。別得意太早。","有空聊聊？有些事，我們該攤開講了。"]
+    :["在幹嘛呀？今天過得怎麼樣？","剛想到你，最近還好嗎？","有空一起吃飯嗎？","今天天氣不錯，要不要出去走走？","跟你分享一個好消息，我今天超順利的！"];
   receiveMessage(state,n.id,pick(state,lines));
   return n;
 }
@@ -3075,7 +3142,7 @@ function doLifeAction(state,actionId,targetNpcId){
     const wage=Math.max(lifePrice(state,500),pay);
     state.player.money+=wage; L.job.worked++; L.job.xp+=25;
     extra+=" 💰 薪水 +"+fmt(wage)+" "+era.currency;
-    if(L.job.xp>=100&&L.job.level<5){ L.job.xp-=100; L.job.level++; extra+=" 🎉 升職了！現在是 "+L.job.title+" Lv."+L.job.level+"，薪水變高了！"; }
+    if(L.job.xp>=100&&L.job.level<5){ L.job.xp-=100; L.job.level++; extra+=" 🎉 升職了！現在是 "+L.job.title+"（"+jobTitle(L.job.level)+"），薪水變高了！"; }
   }
   if(a.parttime){ const wage=lifePrice(state,900+Math.round(rand(state)*600)); state.player.money+=wage; extra+=" 💰 工錢 +"+fmt(wage)+" "+era.currency; }
   if(a.fish){ const r=rand(state); if(r<0.45){ const v=lifePrice(state,300+Math.round(rand(state)*700)); state.player.money+=v; applyNeeds(state,{hunger:15}); extra+=" 🎣 釣到大魚，賣了 +"+fmt(v)+" "+era.currency+"！"; } else extra+=" 🎣 今天魚不太捧場，但心情放鬆了。"; }
@@ -3084,7 +3151,7 @@ function doLifeAction(state,actionId,targetNpcId){
     const n=(targetNpcId&&allNpcs(state).find(x=>x.id===targetNpcId))||pool[Math.floor(rand(state)*pool.length)];
     if(n&&state.npcs[n.id]){ state.npcs[n.id].met=true; const gain=a.gift?12:a.date?10:6; state.npcs[n.id].trust=clamp(state.npcs[n.id].trust+gain,0,100);
       extra+=" "+n.avatar+" "+n.name+"好感 +"+gain+"（"+relationStage(state.npcs[n.id].trust)+"）";
-      if(npcCanSpeak(n))receiveMessage(state,n.id,a.gift?"謝謝你的禮物，我超喜歡的！":a.date?"今天跟你出去玩好開心，下次再約！":"剛剛聊天很開心，有空再聊！");
+      if(npcCanSpeak(n))receiveMessage(state,n.id,personaWrap(state,n,a.gift?"謝謝你的禮物，我超喜歡的！":a.date?"今天跟你出去玩好開心，下次再約！":"剛剛聊天很開心，有空再聊！"));
     }
   }
   // 家具/住所加成：回家舒適慢慢回
@@ -3457,7 +3524,7 @@ if (typeof document !== "undefined") {
       return `<div class="need ${cls}"><span>${d.icon} ${d.name}</span><div class="need-bar"><i style="width:${v}%"></i></div><b>${v}</b></div>`;}).join("");
     const places=allLocations(state).map(l=>`<button type="button" class="place-btn ${l.id===state.locationId?"active":""}" data-life-place="${l.id}">${l.icon} ${esc(l.name.replace(/你的|家族/g,""))}</button>`).join("");
     const acts=lifeActionsFor(state).map(a=>`<button type="button" class="life-act" data-life-action="${a.id}"><span class="life-act-icon">${a.icon}</span><span>${a.name}</span><small>${a.hours?a.hours+"小時":"一下子"}${a.cost?" · "+fmt(lifePrice(state,a.cost))+era.currency:""}</small></button>`).join("");
-    const skills=SKILL_DEFS.map(d=>`<span class="skill-chip">${d.icon} ${d.name} Lv.${L.skills[d.id].lv}</span>`).join("");
+    const skills=SKILL_DEFS.map(d=>`<span class="skill-chip">${d.icon} ${d.name}・${skillTitle(L.skills[d.id].lv)}</span>`).join("");
     const people=allNpcs(state).map(n=>{const st=state.npcs[n.id]||{trust:50};return `<button type="button" class="person-chip" data-life-person="${n.id}"><span class="avatar">${esc(n.avatar)}</span>${esc(n.name)}<small>${relationStage(st.trust)} ${st.trust}</small></button>`;}).join("");
     const furn=FURNITURE.map(f=>{const owned=L.furniture.includes(f.id);return `<button type="button" class="furn-btn" data-life-buy="${f.id}" ${owned?"disabled":""}>${f.icon} ${f.name}<small>${owned?"已擁有":fmt(lifePrice(state,f.price))+" "+era.currency}</small></button>`;}).join("");
     const ev=L.pendingEvent?`<div class="life-event"><div>🎲 ${esc(L.pendingEvent.text)}</div><div class="life-event-btns">${L.pendingEvent.choices.map((c,i)=>`<button type="button" class="btn btn-gold" data-life-event="${i}">${esc(c.label)}</button>`).join("")}</div></div>`:"";
@@ -3465,7 +3532,7 @@ if (typeof document !== "undefined") {
       <div class="life-head"><div><div class="life-clock">📅 第${state.day}天 · ${clock.text}</div>
       <div class="life-loc">${loc.icon} ${esc(loc.name)}</div></div>
       <div class="life-mood">${mood.icon}<small>${mood.name}</small></div></div>
-      <div class="life-money">💰 ${fmt(state.player.money)} ${era.currency}　💼 ${esc(L.job.title)} Lv.${L.job.level}（上班一次約 ${fmt(lifePrice(state,L.job.salary/4))}）</div>
+      <div class="life-money">💰 ${fmt(state.player.money)} ${era.currency}　💼 ${esc(L.job.title)}（${jobTitle(L.job.level)}）（上班一次約 ${fmt(lifePrice(state,L.job.salary/4))}）</div>
       <div class="needs-grid">${needs}</div>
       <div class="life-result">${esc(L.lastResult)}</div>
       ${ev}
@@ -4362,5 +4429,5 @@ if (typeof document !== "undefined") {
 
 /* Node 測試匯出 */
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf, NEED_DEFS, SKILL_DEFS, FURNITURE, LIFE_ACTIONS, ensureLife, lifeMood, lifeClock, sceneKind, lifeActionsFor, doLifeAction, buyFurniture, travelLife, chooseLifeEvent, relationStage, gainSkill, tryLifeText };
+  module.exports = { ERAS, PERIODS, createGame, processInput, parseAmount, signDocument, addSignatureToDocument, documentModalState, documentStatusLabel, hasValidSignature, rejectDocument, startNegotiation, negotiateOffer, useItem, giveItem, pendingDocs, applyPersonaEdit, migrateState, chooseNewerSave, npcDef, allNpcs, makeDocument, parseWorldFacts, refreshWorldFacts, allLocations, locationDef, factsSummary, sendMessage, receiveMessage, replyToDocument, isContractDocument, documentKind, itemDef, unreadCount, markThreadRead, ensureThreads, ITEM_POWER, itemPowerText, saveGame, loadGame, listLocalBooks, deleteLocalBook, setActiveBook, activeBookId, addCustomNpc, deleteCustomNpc, findOrCreateLocation, parseSceneName, parseCharacterSpecs, autoWorldFromText, travelTo, confirmSceneTravel, presentNpcs, npcsAt, npcCanSpeak, npcPlausibleAt, npcSay, intentOf, voiceOf, convoOf, NEED_DEFS, SKILL_DEFS, FURNITURE, LIFE_ACTIONS, ensureLife, lifeMood, lifeClock, sceneKind, lifeActionsFor, doLifeAction, buyFurniture, travelLife, chooseLifeEvent, relationStage, gainSkill, tryLifeText, personaProfile, personaWrap, skillTitle, jobTitle };
 }

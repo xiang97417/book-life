@@ -315,3 +315,36 @@ const migrated=g.migrateState(oldSave); ok(migrated.life&&migrated.version===7,"
 let boss=g.createGame({era:"business",name:"云卿",money:800,background:"集團董事長",housing:"villa"});
 ok(boss.life.job.salary>=30000&&boss.life.homeBonus===20,"董事長高薪、別墅高舒適");
 console.log("2.0 life tests ok, total assertions so far:",n);
+
+// ── 2.0.1：人設聰明化 + 取消 LV ──
+{
+  // 董事長 + 員工下屬：恭敬稱呼
+  let sb=g.createGame({era:"modern",name:"蘇云卿",background:"云卿集團董事長",org:"云卿集團",money:1000000});
+  const emp=g.addCustomNpc(sb,{name:"小陳",role:"你的員工",relationship:"下屬",personality:"認真負責"});
+  ok(g.personaProfile(sb,emp.npc).subordinate&&g.personaProfile(sb,emp.npc).address==="董事長","董事長人設→員工判定為下屬、稱呼董事長");
+  g.sendMessage(sb,emp.npc.id,"最近工作怎麼樣？");
+  const empReply=sb.threads[emp.npc.id].filter(m=>m.from==="npc").pop();
+  ok(empReply&&empReply.text.includes("董事長"),"員工回覆恭敬稱董事長："+(empReply&&empReply.text));
+  // 冷淡性格：短句不熱情
+  const coldNpc=g.addCustomNpc(sb,{name:"阿冷",role:"朋友",relationship:"朋友",personality:"高冷冷淡，寡言"});
+  ok(g.personaProfile(sb,coldNpc.npc).cold,"冷淡人設判定");
+  const coldLine=g.personaWrap(sb,coldNpc.npc,"哈哈好呀！我們一起去玩吧，今天天氣真好呢，我超開心的！");
+  ok(coldLine.length<20&&!coldLine.includes("哈哈"),"冷淡回覆變短句不熱情："+coldLine);
+  // 青梅竹馬：親暱記往事
+  const child=g.addCustomNpc(sb,{name:"小梅",role:"青梅竹馬",relationship:"青梅竹馬",personality:"溫柔體貼，喜歡珍珠奶茶，討厭打雷"});
+  ok(g.personaProfile(sb,child.npc).childhood&&g.personaProfile(sb,child.npc).like.includes("珍珠奶茶"),"青梅竹馬+喜好解析");
+  g.sendMessage(sb,child.npc.id,"我買了珍珠奶茶給你");
+  const childReply=sb.threads[child.npc.id].filter(m=>m.from==="npc").pop();
+  ok(childReply&&childReply.text.includes("珍珠奶茶"),"聊到人設喜好有反應："+(childReply&&childReply.text));
+  // 傲嬌
+  const tsun=g.addCustomNpc(sb,{name:"小嬌",role:"同學",relationship:"同學",personality:"傲嬌嘴硬"});
+  ok(g.personaWrap(sb,tsun.npc,"我幫你查好了。").includes("別誤會"),"傲嬌口吻");
+  // 取消 LV：稱號取代
+  ok(g.skillTitle(1)==="生疏"&&g.skillTitle(9)==="大師"&&g.jobTitle(1)==="新手"&&g.jobTitle(5)==="高層","技能/職級用稱號不用 LV");
+  const src=require("fs").readFileSync(__dirname+"/../app.js","utf8");
+  ok(!/Lv\.\$\{|Lv\."\+/.test(src),"畫面與訊息不再顯示 Lv.");
+  const css=require("fs").readFileSync(__dirname+"/../style.css","utf8");
+  ok(css.includes(".story-log{height:auto!important;max-height:none!important"),"修穿模：日誌流式排版不溢出重疊");
+  ok(css.includes(".quick-chips{display:none!important}"),"舊快捷鈕列不再疊在生活頁");
+}
+console.log("2.0.1 人設/LV/穿模測試通過");
